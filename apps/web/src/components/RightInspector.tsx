@@ -170,6 +170,22 @@ export const RightInspector: React.FC = () => {
                   ...tl,
                   bRollOverlays: tl.bRollOverlays.map((b) =>
                     b.id === selectedBRoll.id
+                      ? { ...b, layout: b.layout === 'split-top' ? 'fullscreen' : 'split-top' }
+                      : b,
+                  ),
+                }))
+              }
+              className="h-6 px-2 rounded bg-panel border border-hairline text-[10px] text-ink-primary hover:bg-hover"
+            >
+              {selectedBRoll.layout === 'split-top' ? 'Split-Top' : 'Full'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                mutateTimeline((tl) => ({
+                  ...tl,
+                  bRollOverlays: tl.bRollOverlays.map((b) =>
+                    b.id === selectedBRoll.id
                       ? { ...b, timelineStartFrame: Math.max(0, b.timelineStartFrame - 5) }
                       : b,
                   ),
@@ -607,6 +623,36 @@ export const RightInspector: React.FC = () => {
               ) : null}
             </div>
 
+            {/* CAMT End-Card Outro */}
+            <div className="rounded-lg bg-elevated border border-hairline p-2.5 flex items-center justify-between">
+              <div>
+                <div className="text-[12px] font-medium text-ink-primary">CAMT End-Card Outro</div>
+                <div className="text-[10px] text-ink-muted">Official 1.5s white CAMT logo card</div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  mutateTimeline((tl) => ({
+                    ...tl,
+                    outroCard: {
+                      enabled: !(tl.outroCard?.enabled ?? false),
+                      durationFrames: tl.outroCard?.durationFrames ?? 45,
+                      imageSrc: tl.outroCard?.imageSrc ?? '/brand/camt-outro.png',
+                    },
+                  }))
+                }
+                className={`h-5 w-9 rounded-full transition-colors p-0.5 ${
+                  timeline.outroCard?.enabled ? 'bg-accent-blue' : 'bg-panel border border-hairline'
+                }`}
+              >
+                <div
+                  className={`h-4 w-4 rounded-full bg-white transition-transform ${
+                    timeline.outroCard?.enabled ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
             {/* Caption Appearance */}
             <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2.5">
               <div className="text-[12px] font-medium text-ink-primary flex items-center gap-1.5">
@@ -616,13 +662,14 @@ export const RightInspector: React.FC = () => {
               <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
+                    ['camt-brand', 'CAMT Brand'],
                     ['pop-highlight', 'Pop Highlight'],
                     ['minimal-box', 'Minimal Box'],
                     ['bold-stroke', 'Bold Stroke'],
                     ['kinetic-word', 'Kinetic Word'],
                   ] as Array<[CaptionPreset, string]>
                 ).map(([preset, label]) => {
-                  const active = (timeline.meta.captionStyle?.preset ?? 'pop-highlight') === preset;
+                  const active = (timeline.meta.captionStyle?.preset ?? 'camt-brand') === preset;
                   return (
                     <button
                       key={preset}
@@ -636,11 +683,11 @@ export const RightInspector: React.FC = () => {
                               preset,
                               fontFamily: tl.meta.captionStyle?.fontFamily ?? 'LINE Seed Sans TH',
                               headlineFontFamily: tl.meta.captionStyle?.headlineFontFamily ?? 'CMU',
-                              fontSize: tl.meta.captionStyle?.fontSize ?? 56,
-                              primaryColor: tl.meta.captionStyle?.primaryColor ?? '#FFFFFF',
-                              highlightColor: tl.meta.captionStyle?.highlightColor ?? '#FFD60A',
-                              strokeColor: tl.meta.captionStyle?.strokeColor ?? '#0A0A0C',
-                              positionYPercent: tl.meta.captionStyle?.positionYPercent ?? 74,
+                              fontSize: tl.meta.captionStyle?.fontSize ?? 54,
+                              primaryColor: '#FFFFFF',
+                              highlightColor: preset === 'camt-brand' ? '#6D28D9' : '#FFD60A',
+                              strokeColor: preset === 'camt-brand' ? '#EA580C' : '#0A0A0C',
+                              positionYPercent: tl.meta.captionStyle?.positionYPercent ?? 75,
                               maxWordsPerLine: tl.meta.captionStyle?.maxWordsPerLine ?? 5,
                             },
                           },

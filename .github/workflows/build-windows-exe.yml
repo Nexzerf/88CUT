@@ -89,7 +89,7 @@ jobs:
       - name: Upload Windows .exe Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: 88CUT-Windows-x64-exe-v1.0.2
+          name: 88CUT-Windows-x64-exe-v1.0.3
           path: |
             apps/desktop/dist/88CUT-Setup-*.exe
             apps/desktop/dist/88CUT-Portable-*.exe
@@ -100,22 +100,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "v1.0.2"
+          $tag = "v1.0.3"
           $setup = (Get-ChildItem apps/desktop/dist/88CUT-Setup-*.exe | Select-Object -First 1).FullName
           $portable = (Get-ChildItem apps/desktop/dist/88CUT-Portable-*.exe | Select-Object -First 1).FullName
           $notes = @'
-          ## 88CUT v1.0.2 — Windows Desktop App (x64)
+          ## 88CUT v1.0.3 — Windows Desktop App (x64) · CAMT CMU Ref-Calibrated
 
-          - **88CUT-Setup-1.0.2.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
-          - **88CUT-Portable-1.0.2.exe**: Zero-install portable executable (double-click to run)
+          - **88CUT-Setup-1.0.3.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
+          - **88CUT-Portable-1.0.3.exe**: Zero-install portable executable (double-click to run)
 
-          ### What's Included in v1.0.2
-          - **Bundled Official Fonts (100% Offline in Preview & MP4 Export):**
-            - **CMU Font (2025)** — Chiang Mai University official typeface (`Light`, `Regular`, `Bold`, `Italic`)
-            - **LINE Seed Sans TH** — Thai loopless typeface (`Regular`, `Bold`, `ExtraBold`, `Black`, SIL OFL 1.1)
-          - **Built-in `CAMT CMU` Style Preset (`inbox/camt-cmu/`)**: Pairs **CMU Font** (Hook & Pop-Text headlines) with **LINE Seed Sans TH** (Thai subtitles), tight TikTok pacing, punch-in zooms, and whip-pan B-roll transitions — with dual font pickers in the Director Inspector.
-          - **1-Click Offline AI Pack Installer in Settings** (`uv.exe` bundled, CPU or NVIDIA CUDA GPU) + Live AI Worker Hot-Swap.
-          - **First-Render Chromium Progress** + **VAD Fallback Retake Fix**.
+          ### Calibrated Directly from `@camtcmu` Reference Videos
+          - **`CAMT Brand` Dual-Stroke Captions**: Crisp white text with thick **CAMT Copper-Orange (`#EA580C`)** & **CMU Royal Purple (`#6D28D9`)** outer strokes using bundled **LINE Seed Sans TH** + **CMU Font (2025)**.
+          - **2-Tier CMU Speedline Hook Title**: Bold CMU headline with subtle corner speedlines for the first 2.5s.
+          - **CAMT Orange Chapter Pills (`camt-pill`)**: Solid orange rounded topic callouts (`#1 ...`) at the top of the frame.
+          - **Split-Top B-Roll Layout**: Top-46% B-Roll over talking-head A-Roll + warm peach light-leak flash & whip-pan transitions.
+          - **Official CAMT CMU White End-Card Outro (1.5s)**: Bundled & toggleable 1-click in the Director Inspector.
+          - **1-Click Offline AI Pack Installer** (`uv.exe` bundled, CPU / NVIDIA CUDA GPU) + Live AI Worker Hot-Swap.
 
           ### Watch Folders
           - `%USERPROFILE%\Documents\88CUT\inbox\camt-cmu\`
@@ -126,5 +126,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup $portable --clobber
           } else {
-            gh release create $tag $setup $portable --title "88CUT v1.0.2 (Windows .exe + CMU & LINE Seed Fonts)" --notes $notes
+            gh release create $tag $setup $portable --title "88CUT v1.0.3 (Windows .exe · CAMT CMU Ref-Calibrated)" --notes $notes
           }

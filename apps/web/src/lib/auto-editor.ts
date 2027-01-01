@@ -521,6 +521,15 @@ export async function runAutoEditPipeline(
       const clampedEnd = Math.min(bClip.durationSec, clampedStart + durFrames / fps);
       if (clampedEnd <= clampedStart + 0.1) continue;
 
+      const layout =
+        style.brollRules.brollLayout === 'split-top'
+          ? 'split-top'
+          : style.brollRules.brollLayout === 'mixed'
+            ? bRollOverlays.length % 2 === 0
+              ? 'split-top'
+              : 'fullscreen'
+            : 'fullscreen';
+
       bRollOverlays.push({
         id: generateId('broll'),
         src: toMediaApiUrl(bClip.filePath),
@@ -530,6 +539,7 @@ export async function runAutoEditPipeline(
         durationInFrames: durFrames,
         matchReason: match.reason,
         matchScore: match.score,
+        layout,
         transitionIn: {
           type: style.brollRules.brollTransition,
           durationFrames: style.brollRules.brollTransition === 'cut' ? 0 : 8,
@@ -575,22 +585,23 @@ export async function runAutoEditPipeline(
       });
     }
 
-    // Build Pop-Texts
+    // Build Pop-Texts (uses camt-pill orange chapter banners for camt-brand style)
+    const isCamtStyle = style.captionStyle.preset === 'camt-brand';
     const popTexts: PopText[] = [];
     for (const pt of plan.popTexts.slice(0, 6)) {
       const seg = cutSegments[pt.segmentIndex];
       if (!seg) continue;
       const startF = seg.timelineStartFrame + 2;
-      const endF = Math.min(totalFrames, startF + Math.min(seg.durationInFrames, 54));
+      const endF = Math.min(totalFrames, startF + Math.min(seg.durationInFrames, 60));
       if (endF - startF < 12) continue;
       popTexts.push({
         id: generateId('pop'),
         startFrame: startF,
         endFrame: endF,
-        text: pt.text.slice(0, 32),
-        animation: pt.animation,
+        text: pt.text.slice(0, 36),
+        animation: isCamtStyle ? 'camt-pill' : pt.animation,
         xPercent: 50,
-        yPercent: 26,
+        yPercent: isCamtStyle ? 17 : 26,
       });
     }
 
@@ -649,7 +660,7 @@ export async function runAutoEditPipeline(
     const hookIntro: HookIntro | null =
       totalFrames >= fps * 8
         ? {
-            enabled: false, // Ready to toggle on in Director Inspector with 1 click
+            enabled: false,
             sourceClipId: aRollClips[0]?.id ?? hookSeg.clip.id,
             sourceClipSrc: toMediaApiUrl(hookSeg.clip.filePath),
             sourceStartSec: hookSeg.sourceStartSec,
@@ -661,6 +672,12 @@ export async function runAutoEditPipeline(
             sfxAssetId: primarySfx?.id,
           }
         : null;
+
+    const outroCard = {
+      enabled: Boolean(style.outroEnabled),
+      durationFrames: 45,
+      imageSrc: '/brand/camt-outro.png',
+    };
 
     // Validate LUT path from Vault
     const selectedLut = style.colorStyle.lutAssetId
@@ -681,6 +698,7 @@ export async function runAutoEditPipeline(
         captionStyle: style.captionStyle,
       },
       hookIntro,
+      outroCard,
       aRollClips,
       bRollOverlays,
       captions,

@@ -117,8 +117,11 @@ function seedDefaults(db: Database.Database): void {
   const existing = db.prepare('SELECT COUNT(*) as count FROM styles').get() as { count: number };
   const now = new Date().toISOString();
   const stmt = db.prepare(
-    `INSERT OR IGNORE INTO styles (id, slug, name, blueprintJson, isDefault, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO styles (id, slug, name, blueprintJson, isDefault, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name,
+       blueprintJson = excluded.blueprintJson`,
   );
 
   for (const entry of BUILTIN_STYLES) {

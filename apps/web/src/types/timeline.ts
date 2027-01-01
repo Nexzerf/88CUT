@@ -33,12 +33,16 @@ export const BRollTransitionTypeSchema = z.enum(['cut', 'whip-pan', 'cross-disso
 export type BRollTransitionType = z.infer<typeof BRollTransitionTypeSchema>;
 
 export const CaptionPresetSchema = z.enum([
+  'camt-brand',
   'pop-highlight',
   'minimal-box',
   'bold-stroke',
   'kinetic-word',
 ]);
 export type CaptionPreset = z.infer<typeof CaptionPresetSchema>;
+
+export const BRollLayoutSchema = z.enum(['fullscreen', 'split-top']);
+export type BRollLayout = z.infer<typeof BRollLayoutSchema>;
 
 export const StyleBlueprintSchema = z.object({
   id: z.string().min(1),
@@ -77,6 +81,7 @@ export const StyleBlueprintSchema = z.object({
     minMatchScore: z.number().min(0).max(1).default(0.24),
     overlayDurationSec: z.tuple([z.number().min(0.5), z.number().max(15)]).default([2.0, 4.0]),
     brollTransition: BRollTransitionTypeSchema.default('cross-dissolve'),
+    brollLayout: z.enum(['fullscreen', 'split-top', 'mixed']).default('fullscreen'),
   }),
   transitionRules: z.object({
     preferredTypes: z.array(TransitionTypeSchema).min(1).default(['cut', 'whip-pan', 'zoom-blur']),
@@ -92,6 +97,7 @@ export const StyleBlueprintSchema = z.object({
     lutAssetId: z.string().nullable().default(null),
     lutIntensity: z.number().min(0).max(1).default(0.75),
   }),
+  outroEnabled: z.boolean().default(false),
 });
 export type StyleBlueprint = z.infer<typeof StyleBlueprintSchema>;
 
@@ -134,6 +140,7 @@ export const BRollOverlaySchema = z.object({
   durationInFrames: z.number().int().positive(),
   matchReason: z.string().default(''),
   matchScore: z.number().min(0).max(1).default(0.5),
+  layout: BRollLayoutSchema.default('fullscreen'),
   transitionIn: TransitionInSchema.optional(),
 });
 export type BRollOverlay = z.infer<typeof BRollOverlaySchema>;
@@ -162,7 +169,7 @@ export const PopTextSchema = z.object({
   startFrame: z.number().int().nonnegative(),
   endFrame: z.number().int().nonnegative(),
   text: z.string().min(1),
-  animation: z.enum(['spring-pop', 'slide-up', 'stamp']).default('spring-pop'),
+  animation: z.enum(['spring-pop', 'slide-up', 'stamp', 'camt-pill']).default('spring-pop'),
   xPercent: z.number().min(5).max(95).default(50),
   yPercent: z.number().min(10).max(90).default(28),
 });
@@ -206,13 +213,20 @@ export const HookIntroSchema = z.object({
 });
 export type HookIntro = z.infer<typeof HookIntroSchema>;
 
+export const OutroCardSchema = z.object({
+  enabled: z.boolean().default(false),
+  durationFrames: z.number().int().min(15).max(150).default(45),
+  imageSrc: z.string().default('/brand/camt-outro.png'),
+});
+export type OutroCard = z.infer<typeof OutroCardSchema>;
+
 export const TimelineJSONSchema = z.object({
   meta: z.object({
     fps: z.number().int().positive().default(30),
     width: z.number().int().positive().default(1080),
     height: z.number().int().positive().default(1920),
     durationInFrames: z.number().int().positive().default(30),
-    styleId: z.string().default('style-88cut-viral-clean'),
+    styleId: z.string().default('style-camt-cmu'),
     lutPath: z.string().nullable().optional(),
     lutIntensity: z.number().min(0).max(1).optional(),
     vocalPolish: z.boolean().default(true),
@@ -220,6 +234,7 @@ export const TimelineJSONSchema = z.object({
     captionStyle: StyleBlueprintSchema.shape.captionStyle.optional(),
   }),
   hookIntro: HookIntroSchema.nullable().default(null),
+  outroCard: OutroCardSchema.nullable().optional().default(null),
   aRollClips: z.array(ARollClipSchema).default([]),
   bRollOverlays: z.array(BRollOverlaySchema).default([]),
   captions: z.array(CaptionSegmentSchema).default([]),
@@ -338,7 +353,7 @@ export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
 export function createEmptyTimeline(
   aspectRatio: AspectRatio = '9:16',
-  styleId = 'style-88cut-viral-clean',
+  styleId = 'style-camt-cmu',
 ): TimelineJSON {
   const isVertical = aspectRatio === '9:16';
   return {
@@ -353,6 +368,7 @@ export function createEmptyTimeline(
       vocalPolish: true,
     },
     hookIntro: null,
+    outroCard: null,
     aRollClips: [],
     bRollOverlays: [],
     captions: [],

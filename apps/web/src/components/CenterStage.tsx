@@ -55,7 +55,14 @@ export const CenterStage: React.FC = () => {
           Math.round((timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec) * fps),
         )
       : 0;
-  const totalDurationInFrames = Math.max(30, timeline.meta.durationInFrames + hookFrames);
+  const outroFrames =
+    timeline.outroCard && timeline.outroCard.enabled
+      ? Math.max(15, timeline.outroCard.durationFrames)
+      : 0;
+  const totalDurationInFrames = Math.max(
+    30,
+    timeline.meta.durationInFrames + hookFrames + outroFrames,
+  );
   const isVertical = timeline.meta.height > timeline.meta.width;
 
   // Sync play/pause state into Remotion Player

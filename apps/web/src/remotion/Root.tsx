@@ -29,11 +29,13 @@ export const RemotionRoot: React.FC = () => {
           tl.hookIntro && tl.hookIntro.enabled
             ? Math.max(15, Math.round((tl.hookIntro.sourceEndSec - tl.hookIntro.sourceStartSec) * fps))
             : 0;
+        const outroFrames =
+          tl.outroCard && tl.outroCard.enabled ? Math.max(15, tl.outroCard.durationFrames) : 0;
         return {
           fps,
           width: tl.meta.width || 1080,
           height: tl.meta.height || 1920,
-          durationInFrames: Math.max(30, (tl.meta.durationInFrames || 30) + hookFrames),
+          durationInFrames: Math.max(30, (tl.meta.durationInFrames || 30) + hookFrames + outroFrames),
         };
       }}
     />

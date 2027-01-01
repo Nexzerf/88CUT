@@ -5,6 +5,7 @@ import { ARollTrack } from './ARollTrack';
 import { AudioEngine } from './AudioEngine';
 import { BRollTrack } from './BRollTrack';
 import { BundledFonts } from './BundledFonts';
+import { OutroCardLayer } from './OutroCardLayer';
 import { PopTextLayer } from './PopTextLayer';
 import { ThaiCaptionLayer } from './ThaiCaptionLayer';
 
@@ -148,6 +149,11 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
             bgmTrack={timeline.bgmTrack}
             hookOffsetFrames={hookOffsetFrames}
             totalDurationInFrames={durationInFrames}
+          />
+          <OutroCardLayer
+            outroCard={timeline.outroCard}
+            startFrame={timeline.meta.durationInFrames + hookOffsetFrames}
+            fontBaseUrl={timeline.meta.fontBaseUrl}
           />
         </>
       )}

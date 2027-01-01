@@ -53,6 +53,7 @@ const BRollOverlayItem: React.FC<{
     opacity = interpolate(frame, [0, trDur * 0.5], [0, 1], { extrapolateRight: 'clamp' });
     extraTransform = `scale(${z.toFixed(4)})`;
   } else if (trType === 'flash' && frame < trDur) {
+    // Warm peach-white light leak flash matching @camtcmu transitions
     flashOpacity = interpolate(frame, [0, trDur], [0.85, 0], { extrapolateRight: 'clamp' });
   }
 
@@ -63,12 +64,17 @@ const BRollOverlayItem: React.FC<{
     .filter(Boolean)
     .join(' ') || undefined;
 
+  const isSplitTop = overlay.layout === 'split-top';
+
   return (
     <AbsoluteFill
       style={{
+        height: isSplitTop ? '46%' : '100%',
         opacity,
         overflow: 'hidden',
         transform: extraTransform || undefined,
+        borderBottom: isSplitTop ? '3px solid rgba(255, 255, 255, 0.85)' : undefined,
+        boxShadow: isSplitTop ? '0 10px 28px rgba(0, 0, 0, 0.45)' : undefined,
       }}
     >
       <OffthreadVideo
@@ -88,7 +94,7 @@ const BRollOverlayItem: React.FC<{
       {flashOpacity > 0.01 ? (
         <AbsoluteFill
           style={{
-            backgroundColor: '#FFFFFF',
+            backgroundColor: '#FFE4CC',
             opacity: flashOpacity,
             pointerEvents: 'none',
           }}

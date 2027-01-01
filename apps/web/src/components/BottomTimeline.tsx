@@ -35,7 +35,11 @@ export const BottomTimeline: React.FC = () => {
           Math.round((timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec) * fps),
         )
       : 0;
-  const totalFrames = Math.max(60, timeline.meta.durationInFrames + hookFrames);
+  const outroFrames =
+    timeline.outroCard && timeline.outroCard.enabled
+      ? Math.max(15, timeline.outroCard.durationFrames)
+      : 0;
+  const totalFrames = Math.max(60, timeline.meta.durationInFrames + hookFrames + outroFrames);
   const totalSeconds = totalFrames / fps;
   const pxPerFrame = timelineZoom / fps;
   const trackWidthPx = Math.max(760, Math.ceil(totalSeconds * timelineZoom) + 80);
@@ -260,6 +264,19 @@ export const BottomTimeline: React.FC = () => {
                     ) : null}
                   </div>
                 ))}
+
+                {timeline.outroCard && timeline.outroCard.enabled && outroFrames > 0 ? (
+                  <div
+                    onClick={() => setCurrentFrame(timeline.meta.durationInFrames + hookFrames)}
+                    style={{
+                      left: (timeline.meta.durationInFrames + hookFrames) * pxPerFrame,
+                      width: Math.max(24, outroFrames * pxPerFrame),
+                    }}
+                    className="absolute top-1 bottom-1 rounded px-1.5 flex items-center text-[10px] font-medium bg-elevated border border-hairline text-ink-primary truncate cursor-pointer"
+                  >
+                    CAMT OUTRO
+                  </div>
+                ) : null}
               </div>
 
               {/* T1: Captions & Pop-Text */}

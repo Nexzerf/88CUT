@@ -5,21 +5,17 @@ import type { CaptionSegment, CaptionWord, HookIntro, StyleBlueprint } from '@/t
 type CaptionStyleConfig = StyleBlueprint['captionStyle'];
 
 const DEFAULT_CAPTION_STYLE: CaptionStyleConfig = {
-  preset: 'pop-highlight',
+  preset: 'camt-brand',
   fontFamily: 'LINE Seed Sans TH',
   headlineFontFamily: 'CMU',
-  fontSize: 56,
+  fontSize: 54,
   primaryColor: '#FFFFFF',
-  highlightColor: '#FFD60A',
-  strokeColor: '#0A0A0C',
-  positionYPercent: 74,
+  highlightColor: '#6D28D9',
+  strokeColor: '#EA580C',
+  positionYPercent: 75,
   maxWordsPerLine: 5,
 };
 
-/**
- * Uses Intl.Segmenter('th') when needed to ensure Thai words stay intact
- * and groups CaptionWords into balanced lines obeying maxWordsPerLine.
- */
 function groupWordsIntoLines(words: CaptionWord[], maxWordsPerLine: number): CaptionWord[][] {
   if (words.length === 0) return [];
   const limit = Math.max(2, maxWordsPerLine);
@@ -74,6 +70,43 @@ function segmentFallbackWords(segment: CaptionSegment): CaptionWord[] {
   }));
 }
 
+/** Subtle radial corner speedlines used on @camtcmu hook openers (ref1 & ref3). */
+const HookSpeedlines: React.FC = () => (
+  <svg
+    viewBox="0 0 1080 1920"
+    style={{
+      position: 'absolute',
+      inset: 0,
+      width: '100%',
+      height: '100%',
+      opacity: 0.42,
+      pointerEvents: 'none',
+    }}
+  >
+    {[
+      [0, 0, 210, 320],
+      [140, 0, 290, 260],
+      [1080, 0, 860, 320],
+      [940, 0, 790, 260],
+      [0, 1920, 210, 1580],
+      [140, 1920, 290, 1650],
+      [1080, 1920, 860, 1580],
+      [940, 1920, 790, 1650],
+    ].map(([x1, y1, x2, y2], idx) => (
+      <line
+        key={idx}
+        x1={x1}
+        y1={y1}
+        x2={x2}
+        y2={y2}
+        stroke="#FFFFFF"
+        strokeWidth={5}
+        strokeLinecap="round"
+      />
+    ))}
+  </svg>
+);
+
 const CaptionSegmentView: React.FC<{
   segment: CaptionSegment;
   styleCfg: CaptionStyleConfig;
@@ -89,10 +122,9 @@ const CaptionSegmentView: React.FC<{
     [words, styleCfg.maxWordsPerLine],
   );
 
-  // Scale font size proportionally to composition width (base 1080px vertical / 1920px horizontal)
   const scaleFactor = width >= 1600 ? 0.92 : width / 1080;
   const fontSize = Math.round(styleCfg.fontSize * scaleFactor);
-  const fontStack = `"${styleCfg.fontFamily}", "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif`;
+  const fontStack = `"${styleCfg.fontFamily}", "LINE Seed Sans TH", "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif`;
 
   const entrySpring = spring({
     frame: Math.max(0, timelineFrame - segment.startFrame),
@@ -121,15 +153,86 @@ const CaptionSegmentView: React.FC<{
           textAlign: 'center',
           fontFamily: fontStack,
           fontSize: Math.round(fontSize * 1.25),
-          fontWeight: 700,
+          fontWeight: 800,
           lineHeight: 1.2,
           color: activeWord.isHighlight ? styleCfg.highlightColor : styleCfg.primaryColor,
-          WebkitTextStroke: `3px ${styleCfg.strokeColor}`,
+          WebkitTextStroke: `4px ${styleCfg.strokeColor}`,
           paintOrder: 'stroke fill',
           textShadow: '0 6px 20px rgba(0,0,0,0.65)',
         }}
       >
         {activeWord.word}
+      </div>
+    );
+  }
+
+  // Signature @camtcmu dual-stroke style:
+  // Crisp White fill (#FFFFFF) with thick CAMT Copper-Orange (#EA580C) outer stroke
+  // and CMU Royal Purple (#6D28D9) outer stroke on active/highlighted keywords!
+  if (styleCfg.preset === 'camt-brand') {
+    const orangeStroke = styleCfg.strokeColor || '#EA580C';
+    const purpleStroke = styleCfg.highlightColor || '#6D28D9';
+
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          left: '6%',
+          right: '6%',
+          top: `${styleCfg.positionYPercent}%`,
+          transform: `translateY(-50%) scale(${(0.95 + entrySpring * 0.05).toFixed(3)})`,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 6,
+          fontFamily: fontStack,
+        }}
+      >
+        {lines.map((line, lineIdx) => (
+          <div
+            key={lineIdx}
+            style={{
+              display: 'inline-flex',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              alignItems: 'baseline',
+              columnGap: 7,
+            }}
+          >
+            {line.map((w, wIdx) => {
+              const isActive = timelineFrame >= w.startFrame && timelineFrame <= w.endFrame;
+              const pop = isActive
+                ? spring({
+                    frame: Math.max(0, timelineFrame - w.startFrame),
+                    fps,
+                    config: { damping: 14, stiffness: 300, mass: 0.4 },
+                  })
+                : 0;
+              const usePurple = isActive || w.isHighlight || lineIdx % 2 === 1;
+              const activeStroke = usePurple ? purpleStroke : orangeStroke;
+              const scale = isActive ? 1 + pop * 0.09 : 1;
+
+              return (
+                <span
+                  key={`${lineIdx}-${wIdx}`}
+                  style={{
+                    display: 'inline-block',
+                    fontSize: usePurple && lineIdx % 2 === 1 ? Math.round(fontSize * 1.06) : fontSize,
+                    fontWeight: 800,
+                    lineHeight: 1.24,
+                    color: '#FFFFFF',
+                    transform: `scale(${scale.toFixed(3)})`,
+                    WebkitTextStroke: `${Math.max(8, Math.round(fontSize * 0.19))}px ${activeStroke}`,
+                    paintOrder: 'stroke fill',
+                    textShadow: `0 4px 12px rgba(0,0,0,0.45)`,
+                  }}
+                >
+                  {w.word}
+                </span>
+              );
+            })}
+          </div>
+        ))}
       </div>
     );
   }
@@ -192,7 +295,7 @@ const CaptionSegmentView: React.FC<{
                   WebkitTextStroke:
                     styleCfg.preset === 'minimal-box'
                       ? undefined
-                      : `${styleCfg.preset === 'bold-stroke' ? 4 : 3}px ${styleCfg.strokeColor}`,
+                      : `${styleCfg.preset === 'bold-stroke' ? 5 : 3}px ${styleCfg.strokeColor}`,
                   paintOrder: 'stroke fill',
                   textShadow:
                     styleCfg.preset === 'minimal-box'
@@ -228,40 +331,86 @@ export const ThaiCaptionLayer: React.FC<{
         )
       : undefined;
 
+  const isCamt = styleCfg.preset === 'camt-brand';
+  const hookParts = (hookIntro?.hookText || '').trim().split(/\s+/);
+  const hookMid = Math.max(1, Math.ceil(hookParts.length / 2));
+  const hookLine1 = hookParts.slice(0, hookMid).join(' ');
+  const hookLine2 = hookParts.slice(hookMid).join(' ');
+
   return (
     <AbsoluteFill style={{ pointerEvents: 'none' }}>
       {hookIntro && hookIntro.enabled && hookIntro.hookText && hookOffsetFrames > 0 ? (
         <Sequence from={0} durationInFrames={hookOffsetFrames} name="HookTitle">
+          {isCamt ? <HookSpeedlines /> : null}
           <div
             style={{
               position: 'absolute',
-              left: '8%',
-              right: '8%',
-              top: '26%',
+              left: '7%',
+              right: '7%',
+              top: isCamt ? '19%' : '26%',
               display: 'flex',
-              justifyContent: 'center',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 6,
+              transform: `scale(${(
+                0.9 +
+                spring({ frame, fps, config: { damping: 14, stiffness: 240 } }) * 0.1
+              ).toFixed(3)})`,
             }}
           >
-            <div
-              style={{
-                padding: '12px 24px',
-                borderRadius: 14,
-                backgroundColor: 'rgba(13, 13, 15, 0.84)',
-                border: '1px solid rgba(255,255,255,0.16)',
-                color: '#F5F5F7',
-                fontFamily: `"${styleCfg.headlineFontFamily || styleCfg.fontFamily}", "CMU", "LINE Seed Sans TH", "IBM Plex Sans Thai", sans-serif`,
-                fontSize: Math.round(styleCfg.fontSize * 0.85),
-                fontWeight: 700,
-                textAlign: 'center',
-                lineHeight: 1.25,
-                transform: `scale(${(
-                  0.92 +
-                  spring({ frame, fps, config: { damping: 16, stiffness: 220 } }) * 0.08
-                ).toFixed(3)})`,
-              }}
-            >
-              {hookIntro.hookText}
-            </div>
+            {isCamt ? (
+              <>
+                <div
+                  style={{
+                    color: '#FFFFFF',
+                    fontFamily: `"${styleCfg.headlineFontFamily || 'CMU'}", "CMU", "LINE Seed Sans TH", sans-serif`,
+                    fontSize: Math.round(styleCfg.fontSize * 1.0),
+                    fontWeight: 700,
+                    textAlign: 'center',
+                    lineHeight: 1.18,
+                    WebkitTextStroke: '11px #EA580C',
+                    paintOrder: 'stroke fill',
+                    textShadow: '0 4px 16px rgba(0,0,0,0.45)',
+                  }}
+                >
+                  {hookLine1}
+                </div>
+                {hookLine2 ? (
+                  <div
+                    style={{
+                      color: '#FFFFFF',
+                      fontFamily: `"${styleCfg.headlineFontFamily || 'CMU'}", "CMU", "LINE Seed Sans TH", sans-serif`,
+                      fontSize: Math.round(styleCfg.fontSize * 1.28),
+                      fontWeight: 700,
+                      textAlign: 'center',
+                      lineHeight: 1.14,
+                      WebkitTextStroke: '13px #6D28D9',
+                      paintOrder: 'stroke fill',
+                      textShadow: '0 6px 20px rgba(0,0,0,0.5)',
+                    }}
+                  >
+                    {hookLine2}
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <div
+                style={{
+                  padding: '12px 24px',
+                  borderRadius: 14,
+                  backgroundColor: 'rgba(13, 13, 15, 0.84)',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  color: '#F5F5F7',
+                  fontFamily: `"${styleCfg.headlineFontFamily || styleCfg.fontFamily}", "CMU", "LINE Seed Sans TH", "IBM Plex Sans Thai", sans-serif`,
+                  fontSize: Math.round(styleCfg.fontSize * 0.85),
+                  fontWeight: 700,
+                  textAlign: 'center',
+                  lineHeight: 1.25,
+                }}
+              >
+                {hookIntro.hookText}
+              </div>
+            )}
           </div>
         </Sequence>
       ) : null}

@@ -24,6 +24,34 @@ const PopTextItem: React.FC<{
     extrapolateRight: 'clamp',
   });
 
+  // Signature CAMT Orange rounded chapter banner pill (ref2: "#1 อย่ายัดทุกอย่างลง Portfolio")
+  if (item.animation === 'camt-pill') {
+    const ty = interpolate(spr, [0, 1], [-28, 0]);
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          left: `${item.xPercent}%`,
+          top: `${Math.min(item.yPercent, 22)}%`,
+          transform: `translate(-50%, calc(-50% + ${ty.toFixed(1)}px))`,
+          opacity: Math.min(spr, fadeOut),
+          padding: '12px 28px',
+          borderRadius: 12,
+          backgroundColor: '#EA580C',
+          color: '#FFFFFF',
+          fontFamily: `"${fontFamily}", "CMU", "LINE Seed Sans TH", sans-serif`,
+          fontSize: 40,
+          fontWeight: 700,
+          letterSpacing: '-0.01em',
+          whiteSpace: 'nowrap',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+        }}
+      >
+        {item.text}
+      </div>
+    );
+  }
+
   let transform = 'translate(-50%, -50%)';
   if (item.animation === 'spring-pop') {
     const sc = interpolate(spr, [0, 1], [0.55, 1]);
@@ -49,7 +77,7 @@ const PopTextItem: React.FC<{
         backgroundColor: 'rgba(13, 13, 15, 0.86)',
         border: '1px solid rgba(255, 255, 255, 0.14)',
         color: '#F5F5F7',
-        fontFamily: `"${fontFamily}", "IBM Plex Sans Thai", sans-serif`,
+        fontFamily: `"${fontFamily}", "CMU", "LINE Seed Sans TH", sans-serif`,
         fontSize: 44,
         fontWeight: 700,
         letterSpacing: '-0.01em',
@@ -66,7 +94,7 @@ export const PopTextLayer: React.FC<{
   popTexts: PopText[];
   hookOffsetFrames: number;
   fontFamily?: string;
-}> = ({ popTexts, hookOffsetFrames, fontFamily = 'IBM Plex Sans Thai' }) => {
+}> = ({ popTexts, hookOffsetFrames, fontFamily = 'CMU' }) => {
   return (
     <AbsoluteFill style={{ pointerEvents: 'none' }}>
       {popTexts.map((item) => {
