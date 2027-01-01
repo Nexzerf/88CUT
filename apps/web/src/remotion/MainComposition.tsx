@@ -1,14 +1,12 @@
 import React from 'react';
 import { AbsoluteFill, useVideoConfig } from 'remotion';
+import { getHookFrames } from '@/lib/timeline-math';
 import type { TimelineJSON } from '@/types/timeline';
 import { ARollTrack } from './ARollTrack';
 import { AudioEngine } from './AudioEngine';
 import { BRollTrack } from './BRollTrack';
 import { BundledFonts } from './BundledFonts';
-import { OutroCardLayer } from './OutroCardLayer';
-import { PopTextLayer } from './PopTextLayer';
-import { StickerLayer } from './StickerLayer';
-import { ThaiCaptionLayer } from './ThaiCaptionLayer';
+import { OverlayCanvas } from './OverlayCanvas';
 
 export type MainCompositionProps = {
   timeline: TimelineJSON;
@@ -80,13 +78,7 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
 }) => {
   const { fps, width, height, durationInFrames } = useVideoConfig();
 
-  const hookOffsetFrames =
-    timeline.hookIntro && timeline.hookIntro.enabled
-      ? Math.max(
-          15,
-          Math.round((timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec) * fps),
-        )
-      : 0;
+  const hookOffsetFrames = getHookFrames(timeline.hookIntro, fps);
 
   // Lightweight live preview LUT simulation (full 3D .cube LUT applied via FFmpeg lut3d during export)
   const previewLutFilter =
@@ -99,29 +91,11 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
   return (
     <AbsoluteFill style={{ backgroundColor: '#0A0A0C' }}>
       <BundledFonts baseUrl={timeline.meta.fontBaseUrl} />
-      {isEmpty ? (
-        <AbsoluteFill
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#636366',
-            fontFamily: '"LINE Seed Sans TH", "IBM Plex Sans Thai", -apple-system, sans-serif',
-            gap: 12,
-          }}
-        >
-          <div style={{ fontSize: 36, fontWeight: 700, color: '#F5F5F7', letterSpacing: '-0.02em' }}>
-            88<span style={{ color: '#8E8E93', fontWeight: 500 }}>CUT</span>
-          </div>
-          <div style={{ fontSize: 22 }}>
-            Drop footage in Media &amp; run Auto-Edit to build your timeline
-          </div>
-        </AbsoluteFill>
-      ) : (
+      {isEmpty ? null : (
         <>
           <ARollTrack
             clips={timeline.aRollClips}
+            overlays={timeline.bRollOverlays}
             hookIntro={timeline.hookIntro}
             previewLutFilter={previewLutFilter}
             bgRemoval={timeline.meta.bgRemoval}
@@ -131,40 +105,12 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
             hookOffsetFrames={hookOffsetFrames}
             previewLutFilter={previewLutFilter}
           />
-          <ThaiCaptionLayer
-            captions={timeline.captions}
-            captionStyle={timeline.meta.captionStyle}
-            hookIntro={timeline.hookIntro}
-            hookOffsetFrames={hookOffsetFrames}
-          />
-          <PopTextLayer
-            popTexts={timeline.popTexts}
-            hookOffsetFrames={hookOffsetFrames}
-            fontFamily={
-              timeline.meta.captionStyle?.headlineFontFamily ||
-              timeline.meta.captionStyle?.fontFamily ||
-              'CMU'
-            }
-          />
-          <StickerLayer
-            stickers={timeline.stickers ?? []}
-            hookOffsetFrames={hookOffsetFrames}
-            fontFamily={
-              timeline.meta.captionStyle?.headlineFontFamily ||
-              timeline.meta.captionStyle?.fontFamily ||
-              'CMU'
-            }
-          />
+          <OverlayCanvas timeline={timeline} />
           <AudioEngine
             sfxEvents={timeline.sfxEvents}
             bgmTrack={timeline.bgmTrack}
             hookOffsetFrames={hookOffsetFrames}
             totalDurationInFrames={durationInFrames}
-          />
-          <OutroCardLayer
-            outroCard={timeline.outroCard}
-            startFrame={timeline.meta.durationInFrames + hookOffsetFrames}
-            fontBaseUrl={timeline.meta.fontBaseUrl}
           />
         </>
       )}

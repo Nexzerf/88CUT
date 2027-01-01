@@ -3,7 +3,8 @@
 88CUT is a local-first, zero-API-cost personal video auto-editing studio and hands-free batch pipeline engineered for Thai + English talking-head and B-roll creators.
 
 ## Features
-- **Studio Mode**: 3-pane pro editing workspace (Media/Styles/Vault, Remotion Player with Safe-Zone & LUT toggles, Thai Caption & Director Inspector, multi-track Beat-Grid Timeline).
+- **Drop-and-deliver web app**: drop phone clips in, and the browser listens to them, cuts silences and retakes, adds Thai captions, titles, B-roll, music and the CAMT end card, then renders an MP4 to save or share. Works on phones and desktops; footage never leaves the device.
+- **Studio Mode**: 3-pane pro editing workspace (Media/Styles/Vault, Remotion Player with Safe-Zone toggle, Thai Caption & Director Inspector, multi-track Beat-Grid Timeline).
 - **Hands-Free Watch Folder & Batch Queue**: Drop raw clips or multi-clip project folders into `./storage/inbox/{StyleSlug}/` for serial (`concurrency = 1`) auto-editing, local rendering, Google Drive upload, and webhook alerts.
 - **Offline Thai/English ASR**: Switch between `thonburian-whisper`, `faster-whisper`, and `sherpa-onnx-zipformer` with `pythainlp` word segmentation, retake detection, and Thai filler flagging.
 - **Offline B-Roll Matching & Face-Track Reframe**: MediaPipe + Multilingual CLIP (`clip-ViT-B-32-multilingual-v1`) match spoken Thai context to B-roll keyframes locally, plus smooth 16:9 → 9:16 face-tracked reframing.

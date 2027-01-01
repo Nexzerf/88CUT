@@ -193,7 +193,7 @@ export async function runAutoEditPipeline(
       try {
         const asrRes = await workerTranscribe({
           filePath: absPath,
-          engine: settings.asrEngine,
+          engine: settings.asrEngine === 'auto' ? 'thonburian-whisper' : settings.asrEngine,
           language: 'th',
           fillers: settings.thaiFillers,
           detectRetakes: style.pacing.autoDropRetakes,

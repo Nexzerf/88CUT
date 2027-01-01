@@ -25,9 +25,9 @@ apps/web/.env
 apps/web/.env.local
 
 # Local storage & user media (keep directory structure via .gitkeep)
-storage/db/*.sqlite
-storage/db/*.sqlite-wal
-storage/db/*.sqlite-shm
+# The database also stores API keys.
+storage/db/*
+!storage/db/.gitkeep
 storage/uploads/*
 !storage/uploads/.gitkeep
 storage/proxies/*

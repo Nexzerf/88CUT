@@ -1,4 +1,5 @@
 import type { StickerAnimation } from '@/types/timeline';
+import { segmentThaiWords } from './thai-text';
 
 export interface StickerPreset {
   id: string;
@@ -53,20 +54,18 @@ export const ALL_STICKER_PRESETS: StickerPreset[] = [
   ...BADGE_STICKER_PRESETS,
 ];
 
-export function matchStickerForText(text: string, fallbackIdx = 0): StickerPreset {
+/**
+ * Returns a sticker only when the sentence really mentions its subject. Two- and
+ * three-letter keywords ("ดี", "ได้", "วัน") match almost every Thai sentence, so they
+ * have to appear as a word of their own.
+ */
+export function findStickerForText(text: string): StickerPreset | null {
   const lower = text.toLowerCase();
+  const words = new Set(segmentThaiWords(lower).map((w) => w.trim()));
   for (const preset of ALL_STICKER_PRESETS) {
-    if (preset.keywords.some((kw) => lower.includes(kw))) {
+    if (preset.keywords.some((kw) => (kw.length >= 5 ? lower.includes(kw) : kw.length >= 3 && words.has(kw)))) {
       return preset;
     }
   }
-  const defaults = [
-    EMOJI_STICKER_PRESETS[0], // 🔥
-    EMOJI_STICKER_PRESETS[2], // 💡
-    EMOJI_STICKER_PRESETS[4], // ✨
-    EMOJI_STICKER_PRESETS[1], // 🎓
-    EMOJI_STICKER_PRESETS[6], // 🚀
-    BADGE_STICKER_PRESETS[0], // CAMT CMU
-  ];
-  return defaults[fallbackIdx % defaults.length];
+  return null;
 }

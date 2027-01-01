@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveStoragePath } from '@/lib/paths';
+import { getStorageRoot, resolveStoragePath } from '@/lib/paths';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,6 +31,12 @@ const MIME_MAP: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
 };
+
+/** The database file holds API keys and must never be served as media. */
+function isPrivate(absPath: string): boolean {
+  const rel = path.relative(getStorageRoot(), absPath);
+  return rel.split(path.sep)[0].toLowerCase() === 'db';
+}
 
 function getMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -63,6 +69,7 @@ export async function HEAD(
   let absPath: string;
   try {
     absPath = resolveStoragePath(relPath);
+    if (isPrivate(absPath)) throw new Error('private');
   } catch {
     return NextResponse.json({ error: 'Invalid path' }, { status: 400 });
   }
@@ -93,6 +100,7 @@ export async function GET(
   let absPath: string;
   try {
     absPath = resolveStoragePath(relPath);
+    if (isPrivate(absPath)) throw new Error('private');
   } catch {
     return NextResponse.json({ error: 'Invalid path' }, { status: 400 });
   }

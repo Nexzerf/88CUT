@@ -1,753 +1,422 @@
 'use client';
 
-import type { TimelineJSON } from '@/types/timeline';
-import { drawSegmentedVideoFrame, ensureImageSegmenter } from './bg-removal';
+import type { AudioCodec, VideoCodec } from 'mediabunny';
+import type { BRollOverlay, TimelineJSON } from '@/types/timeline';
+import { drawCover, drawSegmentedFrame, ensureImageSegmenter, type FrameImage } from './bg-removal';
+import {
+  SPLIT_SPEAKER_Y,
+  SPLIT_TOP_RATIO,
+  brollExitOpacity,
+  brollPush,
+  splitOpen,
+  splitOpenAt,
+} from './broll-layout';
+import { drawBlurred } from './canvas-blur';
+import { interpolateFaceCenterX } from './face-track';
+import { openFrameSource, type FrameSource } from './frame-source';
+import { drawOverlays, ensureOverlayFonts, type OverlayAssets } from './overlay-renderer';
+import { renderSoundtrack } from './audio-mix';
+import { generateSrtFromTimeline } from './srt';
+import { computeTransition, computeZoom, getTimelineSpan, type TransitionFrame } from './timeline-math';
 
 export interface ExportProgress {
-  stage: string;
+  label: string;
   progress: number;
   detail?: string;
 }
 
 export interface WebExportResult {
-  videoUrl: string;
-  srtUrl: string;
+  videoBlob: Blob;
+  srtBlob: Blob;
   videoFileName: string;
   srtFileName: string;
   mimeType: string;
-  videoBlob: Blob;
+  width: number;
+  height: number;
+  durationSec: number;
 }
 
-function formatSrtTime(sec: number): string {
-  const s = Math.max(0, sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rem = Math.floor(s % 60);
-  const ms = Math.round((s - Math.floor(s)) * 1000);
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+interface OutputPlan {
+  width: number;
+  height: number;
+  video: VideoCodec;
+  audio: AudioCodec;
+  bitrate: number;
+  container: 'mp4' | 'webm';
 }
 
-export function generateSrtString(timeline: TimelineJSON): string {
-  const fps = timeline.meta.fps || 30;
-  const hookOffsetSec =
-    timeline.hookIntro && timeline.hookIntro.enabled
-      ? Math.max(0.5, timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec)
-      : 0;
-
-  return timeline.captions
-    .map((cap, idx) => {
-      const start = cap.startFrame / fps + hookOffsetSec;
-      const end = cap.endFrame / fps + hookOffsetSec;
-      return `${idx + 1}\n${formatSrtTime(start)} --> ${formatSrtTime(end)}\n${cap.text.trim()}\n`;
-    })
-    .join('\n');
-}
-
-async function loadVideoElement(src: string): Promise<HTMLVideoElement> {
-  return new Promise((resolve, reject) => {
-    const v = document.createElement('video');
-    v.crossOrigin = 'anonymous';
-    v.preload = 'auto';
-    v.playsInline = true;
-    v.muted = true;
-    const timer = setTimeout(() => resolve(v), 8000);
-    v.onloadeddata = () => {
-      clearTimeout(timer);
-      resolve(v);
-    };
-    v.onerror = () => {
-      clearTimeout(timer);
-      reject(new Error(`Cannot load video: ${src}`));
-    };
-    v.src = src;
+/** Picks the best file this device can write: full-HD H.264 first, smaller sizes after. */
+async function planOutput(isVertical: boolean): Promise<OutputPlan> {
+  if (typeof VideoEncoder === 'undefined') {
+    throw new Error('เบราว์เซอร์นี้ยังเรนเดอร์วิดีโอไม่ได้ ลองอัปเดต iOS หรือเปิดใน Chrome / Safari เวอร์ชันล่าสุดครับ');
+  }
+  const mb = await import('mediabunny');
+  const sizes = [
+    { long: 1920, short: 1080, bitrate: 12_000_000 },
+    { long: 1280, short: 720, bitrate: 6_000_000 },
+  ];
+  const dims = (s: (typeof sizes)[number]) => ({
+    width: isVertical ? s.short : s.long,
+    height: isVertical ? s.long : s.short,
   });
+
+  for (const s of sizes) {
+    if (await mb.canEncodeVideo('avc', { ...dims(s), bitrate: s.bitrate })) {
+      if (!(await mb.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 192_000 }))) {
+        const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
+        registerAacEncoder();
+      }
+      return { ...dims(s), video: 'avc', audio: 'aac', bitrate: s.bitrate, container: 'mp4' };
+    }
+  }
+  for (const s of sizes) {
+    for (const codec of ['vp9', 'vp8'] as const) {
+      if (await mb.canEncodeVideo(codec, { ...dims(s), bitrate: s.bitrate })) {
+        return { ...dims(s), video: codec, audio: 'opus', bitrate: s.bitrate, container: 'webm' };
+      }
+    }
+  }
+  throw new Error('เครื่องนี้ไม่มีตัวเข้ารหัสวิดีโอที่ใช้ได้ ลองเปิดใน Chrome หรือ Safari เวอร์ชันล่าสุดครับ');
 }
 
-async function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
   });
 }
 
-async function seekVideo(video: HTMLVideoElement, timeSec: number): Promise<void> {
-  const clamped = Math.max(0, Math.min(Math.max(0, (video.duration || 60) - 0.04), timeSec));
-  if (Math.abs(video.currentTime - clamped) < 0.015) return;
-  await new Promise<void>((resolve) => {
-    const done = () => {
-      video.removeEventListener('seeked', done);
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('หน่วยความจำไม่พอสำหรับเรนเดอร์ ลองปิดแอปอื่นแล้วทำใหม่ครับ');
+  return [canvas, ctx];
+}
+
+/** Lets the page repaint. Unlike setTimeout it is not slowed down in background tabs. */
+function breathe(): Promise<void> {
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
       resolve();
     };
-    const timer = setTimeout(done, 180);
-    video.addEventListener(
-      'seeked',
-      () => {
-        clearTimeout(timer);
-        done();
-      },
-      { once: true },
-    );
-    try {
-      video.currentTime = clamped;
-    } catch {
-      clearTimeout(timer);
-      resolve();
-    }
+    ch.port2.postMessage(null);
   });
 }
 
-function drawCoverVideo(
-  ctx: CanvasRenderingContext2D,
-  video: HTMLVideoElement,
-  dx: number,
-  dy: number,
-  dw: number,
-  dh: number,
-  scale = 1,
-) {
-  const sw = video.videoWidth || 1080;
-  const sh = video.videoHeight || 1920;
-  const srcRatio = sw / sh;
-  const dstRatio = dw / dh;
-  let rw = dw;
-  let rh = dh;
-  if (srcRatio > dstRatio) {
-    rh = dh * scale;
-    rw = rh * srcRatio;
-  } else {
-    rw = dw * scale;
-    rh = rw / srcRatio;
+function safeFileName(name: string): string {
+  return (
+    name
+      .replace(/[^a-zA-Z0-9\u0E00-\u0E7F_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 42) || '88CUT'
+  );
+}
+
+const BROLL_KEY = 'broll:';
+
+/** Draws the finished picture for any frame, using the same maths as the preview. */
+class Compositor {
+  private readonly layer: HTMLCanvasElement;
+  private readonly lctx: CanvasRenderingContext2D;
+  private readonly held: HTMLCanvasElement;
+  private readonly hctx: CanvasRenderingContext2D;
+  private shownClip = '';
+
+  constructor(
+    private readonly timeline: TimelineJSON,
+    private readonly ctx: CanvasRenderingContext2D,
+    private readonly W: number,
+    private readonly H: number,
+    private readonly sources: Map<string, FrameSource>,
+    private readonly assets: OverlayAssets,
+    private readonly customBg: HTMLImageElement | null,
+  ) {
+    [this.layer, this.lctx] = makeCanvas(W, H);
+    [this.held, this.hctx] = makeCanvas(W, H);
   }
-  const ox = dx - (rw - dw) * 0.5;
-  const oy = dy - (rh - dh) * 0.45;
-  ctx.drawImage(video, ox, oy, rw, rh);
-}
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
+  async draw(globalFrame: number): Promise<void> {
+    const { ctx, W, H, timeline } = this;
+    const { fps, hookFrames, outroStart, outroFrames } = getTimelineSpan(timeline);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, W, H);
 
-async function decodeUrlAudio(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const buf = await res.arrayBuffer();
-    return await ctx.decodeAudioData(buf);
-  } catch {
-    return null;
+    if (outroFrames === 0 || globalFrame < outroStart) {
+      const frame = globalFrame - hookFrames;
+      if (frame < 0) await this.drawHook(globalFrame, hookFrames, fps);
+      else {
+        await this.drawSpeaker(frame, fps);
+        for (const b of timeline.bRollOverlays) {
+          const local = frame - b.timelineStartFrame;
+          if (local >= 0 && local < b.durationInFrames) await this.drawBroll(b, local, fps);
+        }
+      }
+    }
+    drawOverlays(ctx, timeline, globalFrame, W, H, this.assets);
   }
-}
 
-/**
- * Mixes A-Roll voice (with Studio Vocal Polish EQ + Compressor), exact-timed SFX,
- * and Auto-Ducked BGM into a single stereo AudioBuffer synced to the exported video.
- */
-async function renderMixedAudioBuffer(
-  timeline: TimelineJSON,
-  totalSec: number,
-  hookOffsetSec: number,
-): Promise<AudioBuffer | null> {
-  try {
-    const sr = 44100;
-    const length = Math.max(sr, Math.ceil(totalSec * sr));
-    const offline = new OfflineAudioContext(2, length, sr);
+  private async drawHook(frame: number, hookFrames: number, fps: number) {
+    const hook = this.timeline.hookIntro!;
+    const src = hook.sourceClipSrc || this.timeline.aRollClips[0]?.src;
+    const img = await this.sources.get(src ?? '')?.frameAt(hook.sourceStartSec + frame / fps, 'hook');
+    if (img) this.paintSpeaker(this.ctx, img, 50, computeZoom({ fromScale: 1.04, toScale: 1.12 }, frame, hookFrames), 0);
+  }
 
-    const decodedCache = new Map<string, AudioBuffer | null>();
-    const getDecoded = async (url: string) => {
-      if (decodedCache.has(url)) return decodedCache.get(url) ?? null;
-      const b = await decodeUrlAudio(offline as unknown as AudioContext, url);
-      decodedCache.set(url, b);
-      return b;
-    };
+  private async drawSpeaker(frame: number, fps: number) {
+    const clips = this.timeline.aRollClips;
+    const clip = clips.find(
+      (c) => frame >= c.timelineStartFrame && frame < c.timelineStartFrame + c.durationInFrames,
+    );
+    if (!clip) return;
+    const local = frame - clip.timelineStartFrame;
+    const img = await this.sources.get(clip.src)?.frameAt(clip.sourceStartSec + local / fps, clip.id);
+    if (!img) return;
 
-    // Vocal polish master chain for A-Roll speech
-    const voiceBus = offline.createGain();
-    voiceBus.gain.value = 1.05;
-    if (timeline.meta.vocalPolish) {
-      const hp = offline.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 85;
-      const comp = offline.createDynamicsCompressor();
-      comp.threshold.value = -20;
-      comp.ratio.value = 3.5;
-      comp.attack.value = 0.006;
-      comp.release.value = 0.14;
-      voiceBus.connect(hp);
-      hp.connect(comp);
-      comp.connect(offline.destination);
+    const tr = computeTransition(clip.transitionIn, local, fps, 'base');
+    const needsPrevious = tr.opacity < 1 || tr.reveal < 1;
+    if (clip.id !== this.shownClip) {
+      // Before the new clip replaces it, keep the last picture for dissolves and wipes.
+      if (this.shownClip) this.hctx.drawImage(this.layer, 0, 0);
+      this.shownClip = clip.id;
+    }
+    if (needsPrevious) this.ctx.drawImage(this.held, 0, 0);
+
+    const open = splitOpenAt(this.timeline.bRollOverlays, frame, fps);
+    const zoom = computeZoom(clip.zoomKeyframe, local, clip.durationInFrames);
+    this.lctx.fillStyle = '#000000';
+    this.lctx.fillRect(0, 0, this.W, this.H);
+    this.paintSpeaker(this.lctx, img, interpolateFaceCenterX(clip.faceTrackKeyframes, local), zoom, open);
+    this.paintLayer(tr, 0, 0, this.W, this.H);
+  }
+
+  private paintSpeaker(ctx: CanvasRenderingContext2D, img: FrameImage, centerX: number, zoom: number, open: number) {
+    const { W, H, timeline } = this;
+    const top = Math.round(open * SPLIT_TOP_RATIO * H);
+    const bg = timeline.meta.bgRemoval;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, top, W, H - top);
+    ctx.clip();
+    if (bg?.enabled) {
+      ctx.translate(0, top);
+      drawSegmentedFrame({
+        ctx,
+        frame: img,
+        width: W,
+        height: H - top,
+        config: bg,
+        customBgImg: this.customBg,
+        centerXPercent: centerX,
+        zoomScale: zoom,
+      });
     } else {
-      voiceBus.connect(offline.destination);
+      const cy = 50 + (SPLIT_SPEAKER_Y - 50) * open;
+      drawCover(ctx, img, { x: 0, y: top, w: W, h: H - top }, centerX, cy, zoom);
     }
+    ctx.restore();
+  }
 
-    const fps = timeline.meta.fps || 30;
-
-    // 1. Hook Intro audio
-    if (timeline.hookIntro?.enabled) {
-      const hookSrc = timeline.hookIntro.sourceClipSrc || timeline.aRollClips[0]?.src;
-      if (hookSrc) {
-        const buf = await getDecoded(hookSrc);
-        if (buf) {
-          const srcNode = offline.createBufferSource();
-          srcNode.buffer = buf;
-          const dur = Math.max(0.2, timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec);
-          srcNode.connect(voiceBus);
-          srcNode.start(0, timeline.hookIntro.sourceStartSec, dur);
-        }
-      }
+  private async drawBroll(b: BRollOverlay, local: number, fps: number) {
+    const img = await this.sources.get(BROLL_KEY + b.src)?.frameAt(b.sourceStartSec + local / fps, b.id);
+    if (!img) return;
+    const { ctx, W, H } = this;
+    const push = brollPush(b, local);
+    if (b.layout === 'split-top') {
+      const open = splitOpen(b, local, fps);
+      const h = Math.round(SPLIT_TOP_RATIO * H);
+      const y = Math.round((open - 1) * h);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, y + h);
+      ctx.clip();
+      drawCover(ctx, img, { x: 0, y, w: W, h }, 50, 50, push);
+      ctx.restore();
+      return;
     }
-
-    // 2. A-Roll speech segments
-    for (const clip of timeline.aRollClips) {
-      const buf = await getDecoded(clip.src);
-      if (!buf) continue;
-      const srcNode = offline.createBufferSource();
-      srcNode.buffer = buf;
-      const when = hookOffsetSec + clip.timelineStartFrame / fps;
-      const dur = Math.max(0.1, clip.durationInFrames / fps);
-      srcNode.connect(voiceBus);
-      srcNode.start(when, clip.sourceStartSec, Math.min(dur, Math.max(0.1, buf.duration - clip.sourceStartSec)));
+    // The speaker layer must survive underneath, so B-roll is painted from its own canvas.
+    const tr = computeTransition(b.transitionIn, local, fps, 'overlay');
+    const fade = brollExitOpacity(b, local);
+    if (tr.blur < 0.4 && tr.tx === 0 && tr.ty === 0 && tr.scale === 1 && tr.reveal === 1) {
+      ctx.save();
+      ctx.globalAlpha = tr.opacity * fade;
+      drawCover(ctx, img, { x: 0, y: 0, w: W, h: H }, 50, 50, push);
+      ctx.restore();
+      if (tr.flash > 0.01) this.paintFlash(tr.flash);
+      return;
     }
+    this.lctx.fillStyle = '#000000';
+    this.lctx.fillRect(0, 0, W, H);
+    drawCover(this.lctx, img, { x: 0, y: 0, w: W, h: H }, 50, 50, push);
+    this.paintLayer({ ...tr, opacity: tr.opacity * fade }, 0, 0, W, H);
+  }
 
-    // 3. SFX events
-    for (const sfx of timeline.sfxEvents) {
-      const buf = await getDecoded(sfx.src);
-      if (!buf) continue;
-      const srcNode = offline.createBufferSource();
-      srcNode.buffer = buf;
-      const gain = offline.createGain();
-      gain.gain.value = Math.max(0, Math.min(1.5, sfx.volume));
-      srcNode.connect(gain);
-      gain.connect(offline.destination);
-      const when = Math.max(0, (sfx.startFrame + (sfx.startFrame === 0 && timeline.hookIntro?.enabled ? 0 : Math.round(hookOffsetSec * fps))) / fps);
-      srcNode.start(Math.min(totalSec - 0.05, when));
+  private paintLayer(tr: TransitionFrame, x: number, y: number, w: number, h: number) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.globalAlpha = tr.opacity;
+    if (tr.reveal < 1) {
+      ctx.beginPath();
+      ctx.rect(x, y, w * tr.reveal, h);
+      ctx.clip();
     }
-
-    // 4. BGM track with smooth speech auto-ducking & tail fade
-    if (timeline.bgmTrack?.src) {
-      const bgmBuf = await getDecoded(timeline.bgmTrack.src);
-      if (bgmBuf) {
-        const bgmNode = offline.createBufferSource();
-        bgmNode.buffer = bgmBuf;
-        bgmNode.loop = true;
-        const bgmGain = offline.createGain();
-        const baseVol = timeline.bgmTrack.volume ?? 0.16;
-        const duckVol = timeline.bgmTrack.duckedVolume ?? baseVol * 0.36;
-        bgmGain.gain.setValueAtTime(baseVol, 0);
-
-        for (const win of timeline.bgmTrack.duckingWindows ?? []) {
-          const s = Math.max(0, hookOffsetSec + win.startFrame / fps);
-          const e = Math.min(totalSec, hookOffsetSec + win.endFrame / fps);
-          bgmGain.gain.linearRampToValueAtTime(duckVol, s + 0.12);
-          bgmGain.gain.setValueAtTime(duckVol, Math.max(s + 0.12, e - 0.1));
-          bgmGain.gain.linearRampToValueAtTime(baseVol, Math.min(totalSec, e + 0.18));
-        }
-
-        // Gentle fade out at tail
-        bgmGain.gain.setValueAtTime(baseVol, Math.max(0, totalSec - 0.7));
-        bgmGain.gain.linearRampToValueAtTime(0.001, totalSec);
-
-        bgmNode.connect(bgmGain);
-        bgmGain.connect(offline.destination);
-        bgmNode.start(0, 0, totalSec);
-      }
+    const sw = w * tr.scale;
+    const sh = h * tr.scale;
+    const dx = x + (w - sw) / 2 + tr.tx * w;
+    const dy = y + (h - sh) / 2 + tr.ty * h;
+    drawBlurred(ctx, this.layer, tr.blur * (Math.min(this.W, this.H) / 1080), dx, dy, sw, sh);
+    if (tr.glitch > 0.05) {
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = tr.glitch * 0.35;
+      ctx.drawImage(this.layer, dx + w * 0.012 * tr.glitch, dy, sw, sh);
     }
+    ctx.restore();
+    if (tr.flash > 0.01) this.paintFlash(tr.flash);
+  }
 
-    return await offline.startRendering();
-  } catch (err) {
-    console.warn('[88CUT Exporter] Audio mix fallback:', err);
-    return null;
+  private paintFlash(alpha: number) {
+    this.ctx.save();
+    this.ctx.globalAlpha = alpha;
+    this.ctx.fillStyle = '#FFF3E8';
+    this.ctx.fillRect(0, 0, this.W, this.H);
+    this.ctx.restore();
   }
 }
 
-/**
- * Exports the complete 88CUT TimelineJSON directly in the user's browser with:
- * - AI Background Removal (MediaPipe)
- * - All 8 Transitions & Punch-In Zooms
- * - A-Roll + B-Roll (fullscreen & split-top)
- * - Thai Captions (CMU & LINE Seed Sans TH fonts) + Cold-Open Hook + CAMT Orange Pills
- * - Animated Stickers & Emojis
- * - Official CAMT Logo End-Card
- * - Multi-track mixed audio (Vocal Polish + SFX + Auto-Ducked BGM)
- */
+/** Renders the whole timeline to a finished video file, entirely on this device. */
 export async function exportTimelineInBrowser(params: {
   timeline: TimelineJSON;
   projectName: string;
+  getBlob: (src: string) => Promise<Blob | null>;
+  signal?: AbortSignal;
   onProgress?: (p: ExportProgress) => void;
 }): Promise<WebExportResult> {
-  const { timeline, projectName, onProgress } = params;
-  const emit = (stage: string, progress: number, detail?: string) =>
-    onProgress?.({ stage, progress, detail });
-
-  if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
-    throw new Error('เบราว์เซอร์นี้ไม่รองรับการ Export วิดีโอ (แนะนำ Chrome หรือ Edge)');
-  }
-
-  const fps = timeline.meta.fps || 30;
-  const isVertical = timeline.meta.height > timeline.meta.width;
-  // Crisp 720p HD export keeps real-time encoding rock solid across all laptops/phones
-  const outW = isVertical ? 720 : 1280;
-  const outH = isVertical ? 1280 : 720;
-  const scaleFactor = outW / (timeline.meta.width || 1080);
-
-  const hookFrames =
-    timeline.hookIntro && timeline.hookIntro.enabled
-      ? Math.max(15, Math.round((timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec) * fps))
-      : 0;
-  const outroFrames =
-    timeline.outroCard && timeline.outroCard.enabled
-      ? Math.max(15, timeline.outroCard.durationFrames)
-      : 0;
-  const totalFrames = Math.max(30, timeline.meta.durationInFrames + hookFrames + outroFrames);
-  const totalSec = totalFrames / fps;
-  const hookOffsetSec = hookFrames / fps;
-
-  emit('Preparing Assets', 6, 'กำลังโหลดฟอนต์ ไฟล์วิดีโอ และเสียง SFX/BGM');
-  if (document.fonts) {
-    await document.fonts.ready;
-  }
-
-  if (timeline.meta.bgRemoval?.enabled) {
-    emit('Loading AI Background Removal', 12, 'กำลังเตรียมโมเดล AI ตัดพื้นหลัง...');
-    await ensureImageSegmenter();
-  }
-
-  // Preload unique video elements
-  const videoPool = new Map<string, HTMLVideoElement>();
-  const uniqueSrcs = new Set<string>();
-  timeline.aRollClips.forEach((c) => uniqueSrcs.add(c.src));
-  timeline.bRollOverlays.forEach((b) => uniqueSrcs.add(b.src));
-  if (timeline.hookIntro?.sourceClipSrc) uniqueSrcs.add(timeline.hookIntro.sourceClipSrc);
-
-  for (const src of uniqueSrcs) {
-    const v = await loadVideoElement(src);
-    videoPool.set(src, v);
-  }
-
-  const customBgImg = timeline.meta.bgRemoval?.customBgUrl
-    ? await loadImageElement(timeline.meta.bgRemoval.customBgUrl)
-    : null;
-  const outroLogoImg = timeline.outroCard?.enabled
-    ? await loadImageElement(timeline.outroCard.imageSrc || '/brand/camt-logo.png')
-    : null;
-
-  // Mix full multi-track audio offline first
-  emit('Mixing Audio Tracks', 20, 'กำลังมิกซ์เสียงพูด + SFX + เพลง BGM Auto-Ducking');
-  const mixedAudioBuffer = await renderMixedAudioBuffer(timeline, totalSec, hookOffsetSec);
-
-  // Setup Canvas + MediaRecorder
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D unavailable');
-
-  const canvasStream = canvas.captureStream(fps);
-
-  // Pipe pre-rendered mixed AudioBuffer into MediaRecorder at exact start
-  let playbackAudioCtx: AudioContext | null = null;
-  let audioSourceNode: AudioBufferSourceNode | null = null;
-  const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
-
-  if (mixedAudioBuffer) {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    playbackAudioCtx = new AudioCtx();
-    const dest = playbackAudioCtx.createMediaStreamDestination();
-    audioSourceNode = playbackAudioCtx.createBufferSource();
-    audioSourceNode.buffer = mixedAudioBuffer;
-    audioSourceNode.connect(dest);
-    combinedTracks.push(...dest.stream.getAudioTracks());
-  }
-
-  const combinedStream = new MediaStream(combinedTracks);
-
-  // Prefer native MP4 if supported by Chrome/Safari/Edge, else clean VP9 WebM
-  const candidateMimes = [
-    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-    'video/mp4',
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm',
-  ];
-  const mimeType = candidateMimes.find((m) => MediaRecorder.isTypeSupported(m)) ?? 'video/webm';
-  const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-
-  const recorder = new MediaRecorder(combinedStream, {
-    mimeType,
-    videoBitsPerSecond: 6_000_000,
-    audioBitsPerSecond: 192_000,
-  });
-
-  const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  const { timeline, signal } = params;
+  const emit = (label: string, progress: number, detail?: string) =>
+    params.onProgress?.({ label, progress: Math.round(progress), detail });
+  const checkAbort = () => {
+    if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   };
 
-  const stopPromise = new Promise<Blob>((resolve) => {
-    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+  emit('เตรียมไฟล์', 1);
+  const mb = await import('mediabunny');
+  const plan = await planOutput(timeline.meta.height > timeline.meta.width);
+  const { width, height } = plan;
+  const { fps, totalFrames } = getTimelineSpan(timeline);
+
+  const sources = new Map<string, FrameSource>();
+  let output: InstanceType<typeof mb.Output> | null = null;
+  try {
+    await ensureOverlayFonts(timeline);
+    const assets: OverlayAssets = {};
+    if (timeline.outroCard?.enabled) {
+      assets.outroLogo = (await loadImage(timeline.outroCard.imageSrc || '/brand/camt-logo.png')) ?? undefined;
+    }
+    const bg = timeline.meta.bgRemoval;
+    const customBg = bg?.enabled && bg.customBgUrl ? await loadImage(bg.customBgUrl) : null;
+    if (bg?.enabled) {
+      emit('โหลด AI ตัดพื้นหลัง', 2);
+      await ensureImageSegmenter();
+    }
+
+    // Speaker and B-roll get separate decoders, so one file can be used as both at once.
+    const needed = new Set([
+      ...timeline.aRollClips.map((c) => c.src),
+      ...timeline.bRollOverlays.map((b) => BROLL_KEY + b.src),
+      ...(timeline.hookIntro?.enabled && timeline.hookIntro.sourceClipSrc ? [timeline.hookIntro.sourceClipSrc] : []),
+    ]);
+    for (const key of needed) {
+      checkAbort();
+      const src = key.startsWith(BROLL_KEY) ? key.slice(BROLL_KEY.length) : key;
+      const blob = await params.getBlob(src);
+      if (!blob) throw new Error('หาไฟล์คลิปต้นฉบับไม่เจอ ลองเพิ่มคลิปเดิมอีกครั้งแล้วตัดใหม่ครับ');
+      try {
+        sources.set(key, await openFrameSource(blob, src, width, height));
+      } catch {
+        throw new Error('เบราว์เซอร์นี้เปิดคลิปบางไฟล์ไม่ได้ (มักเป็น HEVC บน Chrome) ลองใช้ Safari หรือถ่ายเป็น H.264 ครับ');
+      }
+    }
+
+    emit('มิกซ์เสียง', 4);
+    const sound = await renderSoundtrack(timeline, params.getBlob);
+    checkAbort();
+
+    const [canvas, ctx] = makeCanvas(width, height);
+    ctx.imageSmoothingQuality = 'high';
+    const compositor = new Compositor(timeline, ctx, width, height, sources, assets, customBg);
+
+    const target = new mb.BufferTarget();
+    output = new mb.Output({
+      format: plan.container === 'mp4' ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.WebMOutputFormat(),
+      target,
+    });
+    const video = new mb.CanvasSource(canvas, { codec: plan.video, bitrate: plan.bitrate, keyFrameInterval: 2 });
+    const audio = new mb.AudioBufferSource({ codec: plan.audio, bitrate: 192_000 });
+    output.addVideoTrack(video, { frameRate: fps });
+    output.addAudioTrack(audio);
+    await output.start();
+
+    let lastBreath = performance.now();
+    const startedAt = lastBreath;
+    for (let f = 0; f < totalFrames; f++) {
+      checkAbort();
+      if (f % fps === 0) await audio.add(sliceSeconds(sound, f / fps, (f + fps) / fps));
+      await compositor.draw(f);
+      await video.add(f / fps, 1 / fps);
+
+      const now = performance.now();
+      if (now - lastBreath > 60) {
+        const left = f > fps ? ((now - startedAt) / f) * (totalFrames - f) : 0;
+        emit('เรนเดอร์วิดีโอ', 8 + (f / totalFrames) * 88, left > 1500 ? `เหลือประมาณ ${formatLeft(left)}` : undefined);
+        await breathe();
+        lastBreath = performance.now();
+      }
+    }
+    emit('บันทึกไฟล์', 97);
+    await output.finalize();
+    if (!target.buffer) throw new Error('บันทึกไฟล์ไม่สำเร็จ ลองใหม่อีกครั้งครับ');
+
+    const mimeType = plan.container === 'mp4' ? 'video/mp4' : 'video/webm';
+    const base = `${safeFileName(params.projectName)}_${new Date().toLocaleDateString('sv-SE')}`;
+    emit('เสร็จแล้ว', 100);
+    return {
+      videoBlob: new Blob([target.buffer], { type: mimeType }),
+      srtBlob: new Blob([generateSrtFromTimeline(timeline)], { type: 'text/plain;charset=utf-8' }),
+      videoFileName: `${base}.${plan.container}`,
+      srtFileName: `${base}.srt`,
+      mimeType,
+      width,
+      height,
+      durationSec: totalFrames / fps,
+    };
+  } catch (err) {
+    if (output && (output.state === 'started' || output.state === 'pending')) await output.cancel().catch(() => undefined);
+    throw err;
+  } finally {
+    sources.forEach((s) => s.dispose());
+  }
+}
+
+function formatLeft(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${Math.max(5, Math.ceil(s / 5) * 5)} วินาที` : `${Math.ceil(s / 60)} นาที`;
+}
+
+function sliceSeconds(buffer: AudioBuffer, from: number, to: number): AudioBuffer {
+  const a = Math.round(from * buffer.sampleRate);
+  const b = Math.min(buffer.length, Math.round(to * buffer.sampleRate));
+  const out = new AudioBuffer({
+    length: Math.max(1, b - a),
+    numberOfChannels: buffer.numberOfChannels,
+    sampleRate: buffer.sampleRate,
   });
-
-  emit('Rendering Video', 25, `กำลังเรนเดอร์ ${outW}×${outH} @ ${fps}fps (${totalSec.toFixed(1)}s)`);
-  recorder.start(250);
-  if (audioSourceNode && playbackAudioCtx) {
-    await playbackAudioCtx.resume();
-    audioSourceNode.start(0);
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    out.copyToChannel(buffer.getChannelData(c).subarray(a, b), c);
   }
-
-  const renderStartWall = performance.now();
-  const captionStyle = timeline.meta.captionStyle;
-  const bodyFont = captionStyle?.fontFamily || 'LINE Seed Sans TH';
-  const headFont = captionStyle?.headlineFontFamily || 'CMU';
-
-  // Render every frame paced closely to real-time so audio & video stay in rock-solid sync
-  for (let frame = 0; frame < totalFrames; frame++) {
-    ctx.save();
-    ctx.fillStyle = '#0A0A0C';
-    ctx.fillRect(0, 0, outW, outH);
-
-    const outroStart = timeline.meta.durationInFrames + hookFrames;
-
-    if (timeline.outroCard?.enabled && frame >= outroStart) {
-      // Official White CAMT Logo End-Card
-      const localF = frame - outroStart;
-      const fadeIn = Math.min(1, localF / 8);
-      const scale = 0.88 + 0.12 * Math.min(1, localF / 12);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, outW, outH);
-      if (outroLogoImg) {
-        const targetW = outW * 0.58 * scale;
-        const aspect = outroLogoImg.naturalHeight / Math.max(1, outroLogoImg.naturalWidth);
-        const targetH = Math.min(outH * 0.42 * scale, targetW * aspect);
-        const drawW = targetH / Math.max(0.01, aspect);
-        ctx.globalAlpha = fadeIn;
-        ctx.drawImage(outroLogoImg, (outW - drawW) / 2, (outH - targetH) / 2, drawW, targetH);
-      }
-      ctx.restore();
-    } else {
-      // 1. A-Roll (or Hook Intro)
-      const isHook = hookFrames > 0 && frame < hookFrames;
-      const adjFrame = frame - hookFrames;
-      const activeARoll = isHook
-        ? null
-        : timeline.aRollClips.find(
-            (c) => adjFrame >= c.timelineStartFrame && adjFrame < c.timelineStartFrame + c.durationInFrames,
-          ) ?? timeline.aRollClips[timeline.aRollClips.length - 1];
-
-      const aSrc = isHook
-        ? timeline.hookIntro?.sourceClipSrc || timeline.aRollClips[0]?.src
-        : activeARoll?.src;
-      const aVideo = aSrc ? videoPool.get(aSrc) : null;
-
-      if (aVideo) {
-        const localF = isHook ? frame : adjFrame - (activeARoll?.timelineStartFrame ?? 0);
-        const srcTime = isHook
-          ? (timeline.hookIntro?.sourceStartSec ?? 0) + localF / fps
-          : (activeARoll?.sourceStartSec ?? 0) + localF / fps;
-        await seekVideo(aVideo, srcTime);
-
-        let zoom = 1;
-        if (isHook) {
-          zoom = 1.04 + 0.08 * Math.min(1, localF / Math.max(1, hookFrames));
-        } else if (activeARoll?.zoomKeyframe) {
-          const t = Math.min(1, localF / Math.min(activeARoll.durationInFrames, 24));
-          zoom =
-            activeARoll.zoomKeyframe.fromScale +
-            (activeARoll.zoomKeyframe.toScale - activeARoll.zoomKeyframe.fromScale) * t;
-        }
-
-        // Apply A-Roll transition
-        const tr = activeARoll?.transitionIn;
-        let flashAlpha = 0;
-        if (!isHook && tr && tr.type !== 'cut' && localF < tr.durationFrames) {
-          const p = localF / Math.max(1, tr.durationFrames);
-          if (tr.type === 'cross-dissolve') ctx.globalAlpha = p;
-          else if (tr.type === 'whip-pan') ctx.translate((1 - p) * outW * 0.25, 0);
-          else if (tr.type === 'slide-up') ctx.translate(0, (1 - p) * outH * 0.28);
-          else if (tr.type === 'zoom-blur') zoom *= 1 + (1 - p) * 0.22;
-          else if (tr.type === 'flash') flashAlpha = (1 - p) * 0.8;
-          else if (tr.type === 'glitch') {
-            ctx.translate(Math.sin(localF * 27) * (1 - p) * 14, 0);
-          } else if (tr.type === 'wipe-left') {
-            ctx.beginPath();
-            ctx.rect(0, 0, outW * p, outH);
-            ctx.clip();
-          }
-        }
-
-        if (timeline.meta.bgRemoval?.enabled) {
-          drawSegmentedVideoFrame({
-            ctx,
-            video: aVideo,
-            width: outW,
-            height: outH,
-            config: timeline.meta.bgRemoval,
-            customBgImg,
-            centerXPercent: 50,
-            zoomScale: zoom,
-          });
-        } else {
-          drawCoverVideo(ctx, aVideo, 0, 0, outW, outH, zoom);
-        }
-
-        if (flashAlpha > 0.01) {
-          ctx.fillStyle = `rgba(255, 228, 204, ${flashAlpha.toFixed(2)})`;
-          ctx.fillRect(0, 0, outW, outH);
-        }
-      }
-      ctx.restore();
-
-      // 2. B-Roll Overlay
-      if (!isHook) {
-        const activeBRoll = timeline.bRollOverlays.find(
-          (b) => adjFrame >= b.timelineStartFrame && adjFrame < b.timelineStartFrame + b.durationInFrames,
-        );
-        if (activeBRoll) {
-          const bVideo = videoPool.get(activeBRoll.src);
-          if (bVideo) {
-            const localF = adjFrame - activeBRoll.timelineStartFrame;
-            await seekVideo(bVideo, activeBRoll.sourceStartSec + localF / fps);
-            const isSplit = activeBRoll.layout === 'split-top';
-            const bh = isSplit ? Math.round(outH * 0.46) : outH;
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(0, 0, outW, bh);
-            ctx.clip();
-
-            const tr = activeBRoll.transitionIn;
-            if (tr && tr.type !== 'cut' && localF < tr.durationFrames) {
-              const p = localF / Math.max(1, tr.durationFrames);
-              if (tr.type === 'cross-dissolve') ctx.globalAlpha = p;
-              else if (tr.type === 'whip-pan') ctx.translate((1 - p) * outW, 0);
-              else if (tr.type === 'slide-up') ctx.translate(0, (1 - p) * bh);
-              else if (tr.type === 'wipe-left') {
-                ctx.beginPath();
-                ctx.rect(0, 0, outW * p, bh);
-                ctx.clip();
-              }
-            }
-
-            drawCoverVideo(ctx, bVideo, 0, 0, outW, bh, 1 + (localF / Math.max(1, activeBRoll.durationInFrames)) * 0.05);
-            ctx.restore();
-
-            if (isSplit) {
-              ctx.fillStyle = 'rgba(255,255,255,0.88)';
-              ctx.fillRect(0, bh - 2, outW, 3);
-            }
-          }
-        }
-      }
-
-      // 3. Hook Intro Banner (2-tier CMU title)
-      if (isHook && timeline.hookIntro?.hookText) {
-        ctx.save();
-        const fontSize = Math.round(54 * scaleFactor);
-        ctx.font = `900 ${fontSize}px "${headFont}", "LINE Seed Sans TH", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const tx = outW / 2;
-        const ty = outH * 0.34;
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = Math.max(8, Math.round(14 * scaleFactor));
-        ctx.strokeStyle = captionStyle?.strokeColor || '#EA580C';
-        ctx.strokeText(timeline.hookIntro.hookText, tx, ty, outW * 0.86);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(timeline.hookIntro.hookText, tx, ty, outW * 0.86);
-        ctx.restore();
-      }
-
-      // 4. Chapter Pills / Pop-Texts
-      if (!isHook) {
-        for (const pt of timeline.popTexts) {
-          if (adjFrame < pt.startFrame || adjFrame >= pt.endFrame) continue;
-          ctx.save();
-          const localF = adjFrame - pt.startFrame;
-          const popScale = Math.min(1, 0.5 + (localF / 5) * 0.5);
-          const cx = (pt.xPercent / 100) * outW;
-          const cy = (pt.yPercent / 100) * outH;
-          const fSize = Math.round(36 * scaleFactor);
-          ctx.font = `800 ${fSize}px "${headFont}", "${bodyFont}", sans-serif`;
-          const textW = ctx.measureText(pt.text).width;
-          const padX = Math.round(28 * scaleFactor);
-          const padY = Math.round(14 * scaleFactor);
-          const bw = textW + padX * 2;
-          const bh = fSize + padY * 2;
-
-          ctx.translate(cx, cy);
-          ctx.scale(popScale, popScale);
-          drawRoundedRect(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2);
-          ctx.fillStyle = pt.animation === 'camt-pill' ? '#EA580C' : 'rgba(13, 13, 15, 0.86)';
-          ctx.fill();
-          ctx.lineWidth = 3;
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.stroke();
-
-          ctx.fillStyle = '#FFFFFF';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(pt.text, 0, 2);
-          ctx.restore();
-        }
-      }
-
-      // 5. Animated Stickers & Emojis
-      if (!isHook) {
-        for (const st of timeline.stickers ?? []) {
-          if (adjFrame < st.startFrame || adjFrame >= st.endFrame) continue;
-          const localF = adjFrame - st.startFrame;
-          const dur = Math.max(1, st.endFrame - st.startFrame);
-          const entry = Math.min(1, localF / 6);
-          const exit = Math.min(1, (dur - localF) / 6);
-          const animScale = 0.35 + 0.65 * entry;
-          const animRot =
-            st.animation === 'wiggle' ? Math.sin((localF / fps) * Math.PI * 5.5) * 9 : 0;
-          const animY =
-            st.animation === 'float' ? Math.sin((localF / fps) * Math.PI * 2.5) * 10 : 0;
-
-          ctx.save();
-          ctx.globalAlpha = Math.min(1, entry * 2) * exit;
-          ctx.translate((st.xPercent / 100) * outW, (st.yPercent / 100) * outH + animY);
-          ctx.rotate(((st.rotation + animRot) * Math.PI) / 180);
-          ctx.scale(st.scale * animScale, st.scale * animScale);
-
-          if (st.kind === 'emoji') {
-            ctx.font = `${Math.round(98 * scaleFactor)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.shadowColor = 'rgba(0,0,0,0.45)';
-            ctx.shadowBlur = 14;
-            ctx.fillText(st.content, 0, 0);
-          } else {
-            const fSize = Math.round(34 * scaleFactor);
-            ctx.font = `900 ${fSize}px "${headFont}", "${bodyFont}", sans-serif`;
-            const tw = ctx.measureText(st.content).width;
-            const bw = tw + Math.round(42 * scaleFactor);
-            const bh = fSize + Math.round(24 * scaleFactor);
-            drawRoundedRect(ctx, -bw / 2, -bh / 2, bw, bh, 14);
-            ctx.fillStyle = st.color || '#EA580C';
-            ctx.fill();
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = '#FFFFFF';
-            ctx.stroke();
-            ctx.fillStyle = '#FFFFFF';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(st.content, 0, 2);
-          }
-          ctx.restore();
-        }
-      }
-
-      // 6. Thai Captions (CAMT Brand dual-stroke & all presets)
-      if (!isHook) {
-        const activeCap = timeline.captions.find(
-          (c) => adjFrame >= c.startFrame && adjFrame < c.endFrame,
-        );
-        if (activeCap) {
-          ctx.save();
-          const fontSize = Math.round((captionStyle?.fontSize ?? 54) * scaleFactor);
-          ctx.font = `800 ${fontSize}px "${bodyFont}", "IBM Plex Sans Thai", sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          const cx = outW / 2;
-          const cy = ((captionStyle?.positionYPercent ?? 75) / 100) * outH;
-          const isCamt = (captionStyle?.preset ?? 'camt-brand') === 'camt-brand';
-          const activeWord = activeCap.words.find(
-            (w) => adjFrame >= w.startFrame && adjFrame <= w.endFrame,
-          );
-          const strokeColor =
-            isCamt && activeWord?.isHighlight
-              ? captionStyle?.highlightColor || '#6D28D9'
-              : captionStyle?.strokeColor || '#EA580C';
-
-          if (captionStyle?.preset === 'minimal-box') {
-            const tw = Math.min(outW * 0.86, ctx.measureText(activeCap.text).width);
-            drawRoundedRect(ctx, cx - tw / 2 - 20, cy - fontSize * 0.72, tw + 40, fontSize * 1.44, 14);
-            ctx.fillStyle = 'rgba(13, 13, 15, 0.82)';
-            ctx.fill();
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillText(activeCap.text, cx, cy, outW * 0.86);
-          } else {
-            ctx.lineJoin = 'round';
-            ctx.lineWidth = Math.max(8, Math.round(13 * scaleFactor));
-            ctx.strokeStyle = strokeColor;
-            ctx.strokeText(activeCap.text, cx, cy, outW * 0.88);
-            ctx.fillStyle = captionStyle?.primaryColor || '#FFFFFF';
-            ctx.fillText(activeCap.text, cx, cy, outW * 0.88);
-          }
-          ctx.restore();
-        }
-      }
-    }
-
-    // Pace frames to real-time so recorded audio & video stay tightly aligned
-    const targetWallMs = ((frame + 1) / fps) * 1000;
-    const elapsedMs = performance.now() - renderStartWall;
-    const waitMs = targetWallMs - elapsedMs;
-    if (waitMs > 2) {
-      await new Promise((r) => setTimeout(r, waitMs));
-    } else if (frame % 4 === 0) {
-      await new Promise((r) => setTimeout(r, 0));
-    }
-
-    if (frame % 10 === 0 || frame === totalFrames - 1) {
-      const pct = Math.min(96, 25 + Math.round((frame / totalFrames) * 70));
-      emit('Rendering Video', pct, `เฟรม ${frame + 1} / ${totalFrames}`);
-    }
-  }
-
-  emit('Finalizing Video', 98, 'กำลังบันทึกไฟล์พร้อมส่ง + ซับไทย .srt');
-  recorder.stop();
-  const videoBlob = await stopPromise;
-  if (playbackAudioCtx) {
-    void playbackAudioCtx.close();
-  }
-
-  const safeName =
-    projectName
-      .replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 42) || '88CUT_Video';
-  const dateStr = new Date().toISOString().slice(0, 10);
-  const videoFileName = `88CUT_${safeName}_${dateStr}.${ext}`;
-  const srtFileName = `88CUT_${safeName}_${dateStr}.srt`;
-
-  const videoUrl = URL.createObjectURL(videoBlob);
-  const srtBlob = new Blob([generateSrtString(timeline)], { type: 'text/plain;charset=utf-8' });
-  const srtUrl = URL.createObjectURL(srtBlob);
-
-  // Trigger automatic file download for convenience
-  const dl = document.createElement('a');
-  dl.href = videoUrl;
-  dl.download = videoFileName;
-  document.body.appendChild(dl);
-  dl.click();
-  dl.remove();
-
-  emit('Export Complete', 100, `พร้อมส่งแล้ว: ${videoFileName}`);
-  return {
-    videoUrl,
-    srtUrl,
-    videoFileName,
-    srtFileName,
-    mimeType,
-    videoBlob,
-  };
+  return out;
 }

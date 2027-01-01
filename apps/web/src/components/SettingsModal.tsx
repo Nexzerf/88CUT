@@ -1,232 +1,170 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Check, Cpu, Download, ExternalLink, X } from 'lucide-react';
-import {
-  getLoadedAsrState,
-  loadOpenSourceThaiAsr,
-  THAI_ASR_MODELS,
-  type OpenSourceThaiAsrModelId,
-} from '@/lib/thai-asr-browser';
+import { Check } from 'lucide-react';
+import { THAI_ASR_MODELS, asrSizeMb, disposeThaiAsr, loadThaiAsr, loadedAsrModelId, resolveAsrModel } from '@/lib/thai-asr-browser';
 import { useStudioStore } from '@/store/studio-store';
 import type { AppSettings } from '@/types/timeline';
+import { Segmented } from './ui/Segmented';
+import { Sheet } from './ui/Sheet';
+
+type Engine = 'auto' | 'openthaigpt-2.1' | 'whisper-th-fast';
+
+const EngineRow: React.FC<{ on: boolean; label: string; note: string; onPick: () => void; disabled: boolean }> = ({
+  on,
+  label,
+  note,
+  onPick,
+  disabled,
+}) => (
+  <button
+    type="button"
+    role="radio"
+    aria-checked={on}
+    disabled={disabled}
+    onClick={onPick}
+    className="flex min-h-[56px] w-full items-center gap-3 px-4 py-2 text-left disabled:opacity-50"
+  >
+    <span className="min-w-0 flex-1">
+      <span className="block text-[15px]">{label}</span>
+      <span className="block text-[12px] text-ink-secondary">{note}</span>
+    </span>
+    <Check className={`h-[18px] w-[18px] shrink-0 text-accent-blue ${on ? '' : 'invisible'}`} strokeWidth={2.8} />
+  </button>
+);
 
 export const SettingsModal: React.FC = () => {
   const open = useStudioStore((s) => s.settingsOpen);
-  const settings = useStudioStore((s) => s.settings);
   const setOpen = useStudioStore((s) => s.setSettingsOpen);
+  const settings = useStudioStore((s) => s.settings);
   const setSettings = useStudioStore((s) => s.setSettings);
-
-  const [draft, setDraft] = useState<AppSettings | null>(null);
-  const [fillersText, setFillersText] = useState('');
-  const [savedNotice, setSavedNotice] = useState(false);
-
-  const [preloading, setPreloading] = useState(false);
-  const [preloadProgress, setPreloadProgress] = useState(0);
-  const [preloadMsg, setPreloadMsg] = useState<string | null>(null);
+  const theme = useStudioStore((s) => s.theme);
+  const toggleTheme = useStudioStore((s) => s.toggleTheme);
+  const notify = useStudioStore((s) => s.notify);
+  const [loading, setLoading] = useState<{ ratio: number; text: string } | null>(null);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open && settings) {
-      setDraft({ ...settings });
-      setFillersText(settings.thaiFillers.join(', '));
-      setSavedNotice(false);
-    }
-  }, [open, settings]);
+    if (open) setLoadedId(loadedAsrModelId());
+  }, [open]);
 
-  if (!open || !draft) return null;
+  if (!settings) return null;
+  const engine: Engine =
+    settings.asrEngine === 'openthaigpt-2.1' || settings.asrEngine === 'whisper-th-fast' ? settings.asrEngine : 'auto';
+  const model = resolveAsrModel(engine);
+  const ready = loadedId === model.id;
+  const save = (patch: Partial<AppSettings>) => setSettings({ ...settings, ...patch });
 
-  const selectedAsr: OpenSourceThaiAsrModelId =
-    draft.asrEngine === 'whisper-th-fast' ? 'whisper-th-fast' : 'openthaigpt-2.1';
-  const loadedState = getLoadedAsrState();
-
-  function handleSave() {
-    if (!draft) return;
-    const thaiFillers = fillersText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    setSettings({
-      ...draft,
-      asrEngine: selectedAsr,
-      aiProviderMode: 'offline',
-      thaiFillers,
-    });
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 1800);
-  }
-
-  async function handlePreloadModel() {
-    setPreloading(true);
-    setPreloadProgress(5);
-    setPreloadMsg('กำลังเชื่อมต่อ Hugging Face...');
+  const preload = async () => {
+    setLoading({ ratio: 0, text: 'กำลังเชื่อมต่อ' });
     try {
-      await loadOpenSourceThaiAsr(selectedAsr, (evt) => {
-        setPreloadProgress(evt.progress);
-        setPreloadMsg(evt.detail || evt.stage);
-      });
-      setPreloadProgress(100);
-      setPreloadMsg('พร้อมใช้งานแล้ว (แคชไว้ในเบราว์เซอร์เรียบร้อย)');
+      await loadThaiAsr(model, (p) =>
+        setLoading({ ratio: p.ratio, text: `${Math.round(p.loadedMb)} / ${Math.round(p.totalMb)} MB` }),
+      );
+      setLoadedId(model.id);
     } catch (err) {
-      setPreloadMsg(err instanceof Error ? err.message : 'ดาวน์โหลดไม่สำเร็จ');
+      if (useStudioStore.getState().settingsOpen) {
+        notify('error', err instanceof Error && /[ก-๙]/.test(err.message) ? err.message : 'ดาวน์โหลดไม่สำเร็จ เช็กเน็ตแล้วลองใหม่ครับ');
+      }
     } finally {
-      setPreloading(false);
+      setLoading(null);
     }
-  }
+  };
+  const close = () => {
+    // Leaving mid-download would keep using data with nothing on screen to show it.
+    if (loading) disposeThaiAsr();
+    setOpen(false);
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 select-none">
-      <div className="w-full max-w-xl rounded-2xl apple-glass border border-hairline shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col">
-        {/* macOS Sheet Titlebar */}
-        <div className="h-12 px-5 border-b border-hairline flex items-center justify-between">
-          <div className="flex items-center gap-2 text-[14px] font-semibold text-ink-primary">
-            <Cpu className="w-4 h-4 text-accent-green" strokeWidth={1.7} />
-            <span>Open-Source Thai ASR &amp; Studio Settings</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="h-7 w-7 rounded-full hover:bg-hover flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
-          >
-            <X className="w-4 h-4" strokeWidth={1.7} />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-4 text-[12px] overflow-y-auto max-h-[75vh]">
-          {/* VISAI Leaderboard Model Selector */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-ink-primary">
-                โมเดล AI ถอดเสียงภาษาไทย (Open-Source ฟรี 100% · ไม่ใช้ Gemini)
-              </span>
-              <a
-                href="https://thai-asr-leaderboard.visai.ai"
-                target="_blank"
-                rel="noreferrer"
-                className="text-[11px] text-accent-blue hover:underline flex items-center gap-1"
-              >
-                <span>VISAI Leaderboard</span>
-                <ExternalLink className="w-3 h-3" strokeWidth={1.6} />
-              </a>
-            </div>
-
-            <div className="space-y-2">
-              {THAI_ASR_MODELS.map((m) => {
-                const active = selectedAsr === m.id;
-                const isCachedNow = loadedState.ready && loadedState.modelId === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setDraft({ ...draft, asrEngine: m.id })}
-                    className={`w-full text-left rounded-xl p-3 border transition-all ${
-                      active
-                        ? 'bg-accent-blue/12 border-accent-blue/65'
-                        : 'apple-card hover:bg-hover/70'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-semibold text-ink-primary">
-                          {m.label}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-accent-green/15 text-accent-green text-[10px] font-semibold">
-                          {m.rankBadge}
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-mono tabular-nums text-ink-secondary">
-                        {m.cerText}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-ink-secondary mt-1 leading-relaxed">
-                      {m.description}
-                    </p>
-                    <div className="mt-2 flex items-center justify-between text-[10px] text-ink-muted">
-                      <span>{m.sizeText}</span>
-                      {isCachedNow ? (
-                        <span className="text-accent-green font-medium">
-                          ● Loaded ({loadedState.device.toUpperCase()})
-                        </span>
-                      ) : (
-                        <span className="font-mono">{m.hfRepo}</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Pre-load Model Action */}
-            <div className="apple-card p-3 space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="text-[11px] text-ink-secondary">
-                  โหลดโมเดลเก็บไว้ในเบราว์เซอร์ล่วงหน้า (ครั้งต่อไปถอดเสียงไวขึ้นทันที)
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handlePreloadModel()}
-                  disabled={preloading}
-                  className="h-7 px-3 rounded-lg apple-btn-secondary text-[11px] font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-                >
-                  <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
-                  <span>{preloading ? `${preloadProgress}%` : 'Pre-load Model'}</span>
-                </button>
-              </div>
-              {preloadMsg ? (
-                <div className="space-y-1">
-                  <div className="text-[10px] text-ink-secondary truncate">{preloadMsg}</div>
-                  {preloading ? (
-                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-accent-green transition-all duration-200"
-                        style={{ width: `${preloadProgress}%` }}
-                      />
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
+    <Sheet open={open} onClose={close} title="ตั้งค่า" width={460}>
+      <div className="scroll space-y-5 px-5 pb-6 pt-3">
+        <section>
+          <h3 className="mb-1.5 px-4 text-[13px] text-ink-secondary">AI ถอดเสียงภาษาไทย</h3>
+          <div className="card divide-y divide-hairline" role="radiogroup" aria-label="AI ถอดเสียงภาษาไทย">
+            <EngineRow
+              on={engine === 'auto'}
+              label="เลือกให้อัตโนมัติ"
+              note={`เครื่องนี้ใช้ ${resolveAsrModel('auto').label} (${asrSizeMb(resolveAsrModel('auto'))} MB)`}
+              onPick={() => save({ asrEngine: 'auto' })}
+              disabled={loading !== null}
+            />
+            {THAI_ASR_MODELS.map((m) => (
+              <EngineRow
+                key={m.id}
+                on={engine === m.id}
+                label={`${m.label} · ${asrSizeMb(m)} MB`}
+                note={m.description}
+                onPick={() => save({ asrEngine: m.id })}
+                disabled={loading !== null}
+              />
+            ))}
           </div>
 
-          {/* Thai Fillers */}
-          <div className="space-y-1.5">
-            <label className="block font-semibold text-ink-primary">
-              คำฟุ่มเฟือยภาษาไทย (Thai Fillers — คั่นด้วยคอมม่า)
-            </label>
+          {/* Same height idle, loading and ready. */}
+          <div className="card mt-2.5 flex h-[64px] items-center gap-4 pl-4 pr-3">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[14px]">{ready ? 'โมเดลพร้อมใช้แล้ว' : 'โหลดโมเดลไว้ล่วงหน้า'}</div>
+              {loading ? (
+                <div className="mt-1.5 flex items-center gap-2.5">
+                  <div className="h-[5px] flex-1 overflow-hidden rounded-full bg-fill/25">
+                    <div
+                      className="h-full origin-left rounded-full bg-accent-blue transition-transform duration-300"
+                      style={{ transform: `scaleX(${Math.max(0.02, loading.ratio)})` }}
+                    />
+                  </div>
+                  <span className="w-[86px] text-right text-[11px] tabular-nums text-ink-secondary">{loading.text}</span>
+                </div>
+              ) : (
+                <div className="truncate text-[12px] text-ink-secondary">โหลดครั้งเดียว เก็บไว้ในเครื่อง</div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={loading ? () => disposeThaiAsr() : () => void preload()}
+              disabled={ready}
+              className="btn-secondary h-9 w-[76px] shrink-0 text-[13px]"
+            >
+              {ready ? 'พร้อม' : loading ? 'หยุด' : 'โหลด'}
+            </button>
+          </div>
+        </section>
+
+        <section>
+          <h3 className="mb-1.5 px-4 text-[13px] text-ink-secondary">ซับ</h3>
+          <label className="card block px-4 py-3">
+            <span className="text-[13px] text-ink-secondary">คำที่ตัดทิ้งจากซับ (คั่นด้วยจุลภาค)</span>
             <input
-              value={fillersText}
-              onChange={(e) => setFillersText(e.target.value)}
-              className="w-full h-9 px-3 rounded-xl bg-elevated border border-hairline text-ink-primary outline-none focus:border-accent-blue"
+              key={String(open)}
+              defaultValue={settings.thaiFillers.join(', ')}
+              onBlur={(e) =>
+                save({
+                  thaiFillers: e.target.value
+                    .split(',')
+                    .map((w) => w.trim())
+                    .filter(Boolean),
+                })
+              }
+              className="field mt-1.5"
+            />
+          </label>
+        </section>
+
+        <section>
+          <h3 className="mb-1.5 px-4 text-[13px] text-ink-secondary">หน้าตาแอป</h3>
+          <div className="card p-2.5">
+            <Segmented
+              value={theme}
+              options={[
+                { value: 'dark', label: 'มืด' },
+                { value: 'light', label: 'สว่าง' },
+              ]}
+              onChange={toggleTheme}
+              ariaLabel="ธีม"
             />
           </div>
-        </div>
-
-        {/* Footer */}
-        <div className="h-14 px-5 border-t border-hairline flex items-center justify-between bg-elevated/40">
-          <div className="text-[11px] text-accent-green flex items-center gap-1.5 font-medium">
-            {savedNotice ? (
-              <>
-                <Check className="w-3.5 h-3.5" strokeWidth={1.8} /> บันทึกการตั้งค่าแล้ว
-              </>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="h-8 px-3.5 rounded-lg apple-btn-secondary text-[12px] font-medium text-ink-secondary"
-            >
-              Close
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              className="h-8 px-4 rounded-lg apple-btn-primary text-[12px] font-semibold"
-            >
-              Save
-            </button>
-          </div>
-        </div>
+        </section>
       </div>
-    </div>
+    </Sheet>
   );
 };
