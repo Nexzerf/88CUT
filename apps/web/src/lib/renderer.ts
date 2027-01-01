@@ -98,17 +98,23 @@ async function applyCubeLutPass(params: {
   );
 }
 
+async function loadOptionalModule(pkgName: string): Promise<Record<string, unknown>> {
+  const loader = new Function('p', 'return import(p)') as (p: string) => Promise<Record<string, unknown>>;
+  return loader(pkgName);
+}
+
 async function getOrCreateRemotionBundle(): Promise<string> {
   if (globalForRemotion.__88cutRemotionServeUrl) {
     return globalForRemotion.__88cutRemotionServeUrl;
   }
 
-  const { bundle } = await import('@remotion/bundler');
+  const mod = await loadOptionalModule('@remotion/bundler');
+  const bundle = mod.bundle as (opts: Record<string, unknown>) => Promise<string>;
   const entryPoint = path.resolve(process.cwd(), 'src', 'remotion', 'index.ts');
 
   const serveUrl = await bundle({
     entryPoint,
-    webpackOverride: (config) => ({
+    webpackOverride: (config: { resolve?: { alias?: Record<string, string> } }) => ({
       ...config,
       resolve: {
         ...config.resolve,
@@ -257,11 +263,17 @@ export async function renderProjectToMp4(params: {
 
     // Step 3: Ensure Remotion Headless Chromium & Bundle
     emit('Preparing Render Engine', 20, 'Checking Remotion Chromium runtime');
-    const { ensureBrowser, selectComposition, renderMedia } = await import('@remotion/renderer');
+    const rendererMod = await loadOptionalModule('@remotion/renderer');
+    const ensureBrowser = rendererMod.ensureBrowser as (opts: Record<string, unknown>) => Promise<void>;
+    const selectComposition = rendererMod.selectComposition as (
+      opts: Record<string, unknown>,
+    ) => Promise<{ width: number; height: number; fps: number } & Record<string, unknown>>;
+    const renderMedia = rendererMod.renderMedia as (opts: Record<string, unknown>) => Promise<void>;
+
     await ensureBrowser({
       onBrowserDownload: () => ({
         version: null,
-        onProgress: ({ percent }) => {
+        onProgress: ({ percent }: { percent: number }) => {
           const pct = Math.round(20 + percent * 5);
           emit(
             'Preparing Render Engine',
@@ -300,7 +312,7 @@ export async function renderProjectToMp4(params: {
       codec: 'h264',
       outputLocation: rawRenderAbs,
       inputProps,
-      onProgress: ({ progress }) => {
+      onProgress: ({ progress }: { progress: number }) => {
         const pct = Math.round(28 + progress * (hasLut ? 50 : 60));
         emit('Rendering Video', pct, `${Math.round(progress * 100)}% rendered`);
       },

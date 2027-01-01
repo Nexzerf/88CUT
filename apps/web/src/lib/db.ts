@@ -1,11 +1,10 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
 import {
   AppSettingsSchema,
   AssetItemSchema,
   BatchJobRecordSchema,
-  ProjectMediaItemSchema,
   StyleBlueprintSchema,
   TimelineJSONSchema,
   type AppSettings,
@@ -24,125 +23,105 @@ import {
 import { BUILTIN_STYLES, DEFAULT_STYLE_BLUEPRINT } from './default-style';
 import { ensureStyleInboxDir, getStorageRoot } from './paths';
 
-const globalForDb = globalThis as unknown as {
-  __88cutDb?: Database.Database;
+interface StoredStyleRow {
+  blueprint: StyleBlueprint;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+interface StoredIngestedFile {
+  id: string;
+  sourcePath: string;
+  fileSignature: string;
+  batchJobId: string;
+  createdAt: string;
+}
+
+interface JsonStoreData {
+  styles: StoredStyleRow[];
+  assets: AssetItem[];
+  projects: ProjectRecord[];
+  settings: Partial<AppSettings>;
+  batchJobs: BatchJobRecord[];
+  ingestedFiles: StoredIngestedFile[];
+}
+
+const globalForStore = globalThis as unknown as {
+  __88cutJsonStore?: JsonStoreData;
 };
 
-export function getDb(): Database.Database {
-  if (globalForDb.__88cutDb) return globalForDb.__88cutDb;
-
-  const dbPath = path.join(getStorageRoot(), 'db', '88cut.sqlite');
-  const db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-
-  initializeSchema(db);
-  seedDefaults(db);
-
-  globalForDb.__88cutDb = db;
-  return db;
+function getDbFilePath(): string {
+  return path.join(getStorageRoot(), 'db', '88cut-db.json');
 }
 
-function initializeSchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS projects (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      styleId TEXT NOT NULL,
-      aspectRatio TEXT NOT NULL DEFAULT '9:16',
-      mediaJson TEXT NOT NULL DEFAULT '[]',
-      timelineJson TEXT,
-      status TEXT NOT NULL DEFAULT 'draft',
-      createdAt TEXT NOT NULL,
-      updatedAt TEXT NOT NULL
-    );
+function loadStore(): JsonStoreData {
+  if (globalForStore.__88cutJsonStore) return globalForStore.__88cutJsonStore;
 
-    CREATE TABLE IF NOT EXISTS styles (
-      id TEXT PRIMARY KEY,
-      slug TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      blueprintJson TEXT NOT NULL,
-      isDefault INTEGER NOT NULL DEFAULT 0,
-      createdAt TEXT NOT NULL
-    );
+  const filePath = getDbFilePath();
+  let data: JsonStoreData = {
+    styles: [],
+    assets: [],
+    projects: [],
+    settings: {},
+    batchJobs: [],
+    ingestedFiles: [],
+  };
 
-    CREATE TABLE IF NOT EXISTS assets (
-      id TEXT PRIMARY KEY,
-      type TEXT NOT NULL,
-      name TEXT NOT NULL,
-      filePath TEXT NOT NULL,
-      metadataJson TEXT NOT NULL DEFAULT '{}',
-      createdAt TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS batch_jobs (
-      id TEXT PRIMARY KEY,
-      projectId TEXT,
-      styleId TEXT NOT NULL,
-      sourcePath TEXT NOT NULL,
-      automationMode TEXT NOT NULL DEFAULT 'draft_only',
-      status TEXT NOT NULL DEFAULT 'queued',
-      stage TEXT NOT NULL DEFAULT 'Queued',
-      progress REAL NOT NULL DEFAULT 0,
-      retryCount INTEGER NOT NULL DEFAULT 0,
-      maxRetries INTEGER NOT NULL DEFAULT 2,
-      errorMessage TEXT,
-      outputMp4Path TEXT,
-      outputSrtPath TEXT,
-      driveUrl TEXT,
-      createdAt TEXT NOT NULL,
-      updatedAt TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS ingested_files (
-      id TEXT PRIMARY KEY,
-      sourcePath TEXT NOT NULL,
-      fileSignature TEXT NOT NULL UNIQUE,
-      batchJobId TEXT NOT NULL,
-      createdAt TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      valueJson TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_batch_jobs_status ON batch_jobs(status, createdAt);
-    CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(type, createdAt);
-  `);
-}
-
-function seedDefaults(db: Database.Database): void {
-  const existing = db.prepare('SELECT COUNT(*) as count FROM styles').get() as { count: number };
-  const now = new Date().toISOString();
-  const stmt = db.prepare(
-    `INSERT INTO styles (id, slug, name, blueprintJson, isDefault, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       name = excluded.name,
-       blueprintJson = excluded.blueprintJson`,
-  );
-
-  for (const entry of BUILTIN_STYLES) {
-    stmt.run(
-      entry.blueprint.id,
-      entry.blueprint.slug,
-      entry.blueprint.name,
-      JSON.stringify(entry.blueprint),
-      existing.count === 0 && entry.isDefault ? 1 : 0,
-      now,
-    );
+  try {
+    if (fs.existsSync(filePath)) {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<JsonStoreData>;
+      data = {
+        styles: Array.isArray(raw.styles) ? raw.styles : [],
+        assets: Array.isArray(raw.assets) ? raw.assets : [],
+        projects: Array.isArray(raw.projects) ? raw.projects : [],
+        settings: raw.settings && typeof raw.settings === 'object' ? raw.settings : {},
+        batchJobs: Array.isArray(raw.batchJobs) ? raw.batchJobs : [],
+        ingestedFiles: Array.isArray(raw.ingestedFiles) ? raw.ingestedFiles : [],
+      };
+    }
+  } catch {
+    // start clean if corrupted
   }
 
-  // Ensure every saved style has its inbox folder ready
-  const allStyles = db.prepare('SELECT slug FROM styles').all() as Array<{ slug: string }>;
-  for (const row of allStyles) {
-    try {
-      ensureStyleInboxDir(row.slug);
-    } catch {
-      // ignore invalid legacy slug
+  // Seed built-in styles
+  const now = new Date().toISOString();
+  const hadStyles = data.styles.length > 0;
+  for (const entry of BUILTIN_STYLES) {
+    const idx = data.styles.findIndex((s) => s.blueprint.id === entry.blueprint.id);
+    if (idx >= 0) {
+      data.styles[idx] = {
+        ...data.styles[idx],
+        blueprint: entry.blueprint,
+      };
+    } else {
+      data.styles.push({
+        blueprint: entry.blueprint,
+        isDefault: !hadStyles && entry.isDefault,
+        createdAt: now,
+      });
     }
+  }
+
+  for (const row of data.styles) {
+    try {
+      ensureStyleInboxDir(row.blueprint.slug);
+    } catch {
+      // ignore on read-only environments
+    }
+  }
+
+  globalForStore.__88cutJsonStore = data;
+  persistStore(data);
+  return data;
+}
+
+function persistStore(data: JsonStoreData): void {
+  try {
+    const filePath = getDbFilePath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+  } catch {
+    // keep in-memory store working even if filesystem is read-only
   }
 }
 
@@ -154,277 +133,138 @@ export function generateId(prefix: string): string {
 // Styles Repository
 // ============================================================================
 export function listStyles(): Array<StyleBlueprint & { isDefault: boolean; createdAt: string }> {
-  const db = getDb();
-  const rows = db
-    .prepare('SELECT id, slug, name, blueprintJson, isDefault, createdAt FROM styles ORDER BY isDefault DESC, createdAt DESC')
-    .all() as Array<{
-    id: string;
-    slug: string;
-    name: string;
-    blueprintJson: string;
-    isDefault: number;
-    createdAt: string;
-  }>;
-
-  return rows.map((row) => {
-    const parsed = StyleBlueprintSchema.parse(JSON.parse(row.blueprintJson));
-    return {
-      ...parsed,
-      isDefault: row.isDefault === 1,
+  const store = loadStore();
+  return [...store.styles]
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || b.createdAt.localeCompare(a.createdAt))
+    .map((row) => ({
+      ...StyleBlueprintSchema.parse(row.blueprint),
+      isDefault: row.isDefault,
       createdAt: row.createdAt,
-    };
-  });
+    }));
 }
 
 export function getStyleById(id: string): StyleBlueprint | null {
-  const db = getDb();
-  const row = db.prepare('SELECT blueprintJson FROM styles WHERE id = ?').get(id) as
-    | { blueprintJson: string }
-    | undefined;
-  if (!row) return null;
-  return StyleBlueprintSchema.parse(JSON.parse(row.blueprintJson));
+  const store = loadStore();
+  const row = store.styles.find((s) => s.blueprint.id === id);
+  return row ? StyleBlueprintSchema.parse(row.blueprint) : null;
 }
 
 export function getStyleBySlug(slug: string): StyleBlueprint | null {
-  const db = getDb();
-  const row = db.prepare('SELECT blueprintJson FROM styles WHERE slug = ?').get(slug) as
-    | { blueprintJson: string }
-    | undefined;
-  if (!row) return null;
-  return StyleBlueprintSchema.parse(JSON.parse(row.blueprintJson));
+  const store = loadStore();
+  const row = store.styles.find((s) => s.blueprint.slug === slug);
+  return row ? StyleBlueprintSchema.parse(row.blueprint) : null;
 }
 
 export function getDefaultStyle(): StyleBlueprint {
-  const db = getDb();
-  const row = db
-    .prepare('SELECT blueprintJson FROM styles ORDER BY isDefault DESC, createdAt ASC LIMIT 1')
-    .get() as { blueprintJson: string } | undefined;
-  if (!row) return DEFAULT_STYLE_BLUEPRINT;
-  return StyleBlueprintSchema.parse(JSON.parse(row.blueprintJson));
+  const store = loadStore();
+  const found = store.styles.find((s) => s.isDefault) ?? store.styles[0];
+  return found ? StyleBlueprintSchema.parse(found.blueprint) : DEFAULT_STYLE_BLUEPRINT;
 }
 
 export function saveStyle(blueprint: StyleBlueprint, isDefault = false): StyleBlueprint {
   const validated = StyleBlueprintSchema.parse(blueprint);
-  const db = getDb();
+  const store = loadStore();
   const now = new Date().toISOString();
 
-  const tx = db.transaction(() => {
-    if (isDefault) {
-      db.prepare('UPDATE styles SET isDefault = 0').run();
-    }
-    db.prepare(
-      `INSERT INTO styles (id, slug, name, blueprintJson, isDefault, createdAt)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         slug = excluded.slug,
-         name = excluded.name,
-         blueprintJson = excluded.blueprintJson,
-         isDefault = CASE WHEN excluded.isDefault = 1 THEN 1 ELSE styles.isDefault END`,
-    ).run(
-      validated.id,
-      validated.slug,
-      validated.name,
-      JSON.stringify(validated),
-      isDefault ? 1 : 0,
-      now,
-    );
-  });
-  tx();
+  if (isDefault) {
+    store.styles = store.styles.map((s) => ({ ...s, isDefault: false }));
+  }
 
-  ensureStyleInboxDir(validated.slug);
+  const idx = store.styles.findIndex((s) => s.blueprint.id === validated.id);
+  if (idx >= 0) {
+    store.styles[idx] = {
+      ...store.styles[idx],
+      blueprint: validated,
+      isDefault: isDefault ? true : store.styles[idx].isDefault,
+    };
+  } else {
+    store.styles.push({
+      blueprint: validated,
+      isDefault,
+      createdAt: now,
+    });
+  }
+
+  try {
+    ensureStyleInboxDir(validated.slug);
+  } catch {
+    // ignore
+  }
+
+  persistStore(store);
   return validated;
 }
 
 export function deleteStyle(id: string): boolean {
-  const db = getDb();
-  const row = db.prepare('SELECT isDefault FROM styles WHERE id = ?').get(id) as
-    | { isDefault: number }
-    | undefined;
-  if (!row || row.isDefault === 1) return false;
-  const info = db.prepare('DELETE FROM styles WHERE id = ?').run(id);
-  return info.changes > 0;
+  const store = loadStore();
+  const target = store.styles.find((s) => s.blueprint.id === id);
+  if (!target || target.isDefault) return false;
+  store.styles = store.styles.filter((s) => s.blueprint.id !== id);
+  persistStore(store);
+  return true;
 }
 
 // ============================================================================
 // Assets Vault Repository
 // ============================================================================
 export function listAssets(type?: AssetType): AssetItem[] {
-  const db = getDb();
-  const rows = (
-    type
-      ? db.prepare('SELECT * FROM assets WHERE type = ? ORDER BY createdAt DESC').all(type)
-      : db.prepare('SELECT * FROM assets ORDER BY createdAt DESC').all()
-  ) as Array<{
-    id: string;
-    type: string;
-    name: string;
-    filePath: string;
-    metadataJson: string;
-    createdAt: string;
-  }>;
-
-  return rows.map((row) => {
-    const meta = JSON.parse(row.metadataJson || '{}') as Partial<AssetItem>;
-    return AssetItemSchema.parse({
-      id: row.id,
-      type: row.type,
-      name: row.name,
-      filePath: row.filePath,
-      durationSec: meta.durationSec,
-      bpm: meta.bpm,
-      beatTimesSec: meta.beatTimesSec,
-      tags: meta.tags ?? [],
-      mood: meta.mood,
-      createdAt: row.createdAt,
-    });
-  });
+  const store = loadStore();
+  const filtered = type ? store.assets.filter((a) => a.type === type) : store.assets;
+  return [...filtered]
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+    .map((a) => AssetItemSchema.parse(a));
 }
 
 export function getAssetById(id: string): AssetItem | null {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM assets WHERE id = ?').get(id) as
-    | {
-        id: string;
-        type: string;
-        name: string;
-        filePath: string;
-        metadataJson: string;
-        createdAt: string;
-      }
-    | undefined;
-  if (!row) return null;
-  const meta = JSON.parse(row.metadataJson || '{}') as Partial<AssetItem>;
-  return AssetItemSchema.parse({
-    id: row.id,
-    type: row.type,
-    name: row.name,
-    filePath: row.filePath,
-    durationSec: meta.durationSec,
-    bpm: meta.bpm,
-    beatTimesSec: meta.beatTimesSec,
-    tags: meta.tags ?? [],
-    mood: meta.mood,
-    createdAt: row.createdAt,
-  });
+  const store = loadStore();
+  const found = store.assets.find((a) => a.id === id);
+  return found ? AssetItemSchema.parse(found) : null;
 }
 
 export function createAsset(item: AssetItem): AssetItem {
-  const validated = AssetItemSchema.parse(item);
-  const db = getDb();
-  const now = validated.createdAt || new Date().toISOString();
-  const metadataJson = JSON.stringify({
-    durationSec: validated.durationSec,
-    bpm: validated.bpm,
-    beatTimesSec: validated.beatTimesSec,
-    tags: validated.tags,
-    mood: validated.mood,
+  const validated = AssetItemSchema.parse({
+    ...item,
+    createdAt: item.createdAt || new Date().toISOString(),
   });
-
-  db.prepare(
-    `INSERT INTO assets (id, type, name, filePath, metadataJson, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  ).run(validated.id, validated.type, validated.name, validated.filePath, metadataJson, now);
-
-  return { ...validated, createdAt: now };
+  const store = loadStore();
+  store.assets.push(validated);
+  persistStore(store);
+  return validated;
 }
 
 export function updateAssetMetadata(
   id: string,
   patch: Partial<Pick<AssetItem, 'name' | 'durationSec' | 'bpm' | 'beatTimesSec' | 'tags' | 'mood'>>,
 ): AssetItem | null {
-  const current = getAssetById(id);
-  if (!current) return null;
-  const next: AssetItem = AssetItemSchema.parse({
-    ...current,
-    ...patch,
-  });
-  const db = getDb();
-  const metadataJson = JSON.stringify({
-    durationSec: next.durationSec,
-    bpm: next.bpm,
-    beatTimesSec: next.beatTimesSec,
-    tags: next.tags,
-    mood: next.mood,
-  });
-  db.prepare('UPDATE assets SET name = ?, metadataJson = ? WHERE id = ?').run(
-    next.name,
-    metadataJson,
-    id,
-  );
+  const store = loadStore();
+  const idx = store.assets.findIndex((a) => a.id === id);
+  if (idx < 0) return null;
+  const next = AssetItemSchema.parse({ ...store.assets[idx], ...patch });
+  store.assets[idx] = next;
+  persistStore(store);
   return next;
 }
 
 export function deleteAsset(id: string): AssetItem | null {
-  const current = getAssetById(id);
-  if (!current) return null;
-  const db = getDb();
-  db.prepare('DELETE FROM assets WHERE id = ?').run(id);
-  return current;
+  const store = loadStore();
+  const idx = store.assets.findIndex((a) => a.id === id);
+  if (idx < 0) return null;
+  const [removed] = store.assets.splice(idx, 1);
+  persistStore(store);
+  return removed;
 }
 
 // ============================================================================
 // Projects Repository
 // ============================================================================
-function mapProjectRow(row: {
-  id: string;
-  name: string;
-  styleId: string;
-  aspectRatio: string;
-  mediaJson: string;
-  timelineJson: string | null;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-}): ProjectRecord {
-  const media = (JSON.parse(row.mediaJson || '[]') as unknown[]).map((m) =>
-    ProjectMediaItemSchema.parse(m),
-  );
-  const timeline = row.timelineJson ? TimelineJSONSchema.parse(JSON.parse(row.timelineJson)) : null;
-  return {
-    id: row.id,
-    name: row.name,
-    styleId: row.styleId,
-    aspectRatio: (row.aspectRatio === '16:9' ? '16:9' : '9:16') as AspectRatio,
-    media,
-    timeline,
-    status: row.status as ProjectStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
 export function listProjects(): ProjectRecord[] {
-  const db = getDb();
-  const rows = db.prepare('SELECT * FROM projects ORDER BY updatedAt DESC').all() as Array<{
-    id: string;
-    name: string;
-    styleId: string;
-    aspectRatio: string;
-    mediaJson: string;
-    timelineJson: string | null;
-    status: string;
-    createdAt: string;
-    updatedAt: string;
-  }>;
-  return rows.map(mapProjectRow);
+  const store = loadStore();
+  return [...store.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function getProjectById(id: string): ProjectRecord | null {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as
-    | {
-        id: string;
-        name: string;
-        styleId: string;
-        aspectRatio: string;
-        mediaJson: string;
-        timelineJson: string | null;
-        status: string;
-        createdAt: string;
-        updatedAt: string;
-      }
-    | undefined;
-  return row ? mapProjectRow(row) : null;
+  const store = loadStore();
+  return store.projects.find((p) => p.id === id) ?? null;
 }
 
 export function createProject(params: {
@@ -436,32 +276,23 @@ export function createProject(params: {
   timeline?: TimelineJSON | null;
   status?: ProjectStatus;
 }): ProjectRecord {
-  const db = getDb();
+  const store = loadStore();
   const defaultStyle = getDefaultStyle();
-  const id = params.id || generateId('proj');
   const now = new Date().toISOString();
-  const styleId = params.styleId || defaultStyle.id;
-  const aspectRatio = params.aspectRatio || defaultStyle.aspectRatio;
-  const media = params.media ?? [];
-  const timeline = params.timeline ?? null;
-  const status = params.status || 'draft';
-
-  db.prepare(
-    `INSERT INTO projects (id, name, styleId, aspectRatio, mediaJson, timelineJson, status, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    id,
-    params.name,
-    styleId,
-    aspectRatio,
-    JSON.stringify(media),
-    timeline ? JSON.stringify(timeline) : null,
-    status,
-    now,
-    now,
-  );
-
-  return getProjectById(id)!;
+  const project: ProjectRecord = {
+    id: params.id || generateId('proj'),
+    name: params.name,
+    styleId: params.styleId || defaultStyle.id,
+    aspectRatio: params.aspectRatio || defaultStyle.aspectRatio,
+    media: params.media ?? [],
+    timeline: params.timeline ?? null,
+    status: params.status || 'draft',
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.projects.push(project);
+  persistStore(store);
+  return project;
 }
 
 export function updateProject(
@@ -475,56 +306,46 @@ export function updateProject(
     status: ProjectStatus;
   }>,
 ): ProjectRecord | null {
-  const current = getProjectById(id);
-  if (!current) return null;
+  const store = loadStore();
+  const idx = store.projects.findIndex((p) => p.id === id);
+  if (idx < 0) return null;
 
-  const nextName = patch.name ?? current.name;
-  const nextStyleId = patch.styleId ?? current.styleId;
-  const nextAspectRatio = patch.aspectRatio ?? current.aspectRatio;
-  const nextMedia = patch.media ?? current.media;
+  const current = store.projects[idx];
   const nextTimeline = patch.timeline !== undefined ? patch.timeline : current.timeline;
-  const nextStatus = patch.status ?? current.status;
-  const updatedAt = new Date().toISOString();
-
   if (nextTimeline !== null) {
     TimelineJSONSchema.parse(nextTimeline);
   }
 
-  const db = getDb();
-  db.prepare(
-    `UPDATE projects
-     SET name = ?, styleId = ?, aspectRatio = ?, mediaJson = ?, timelineJson = ?, status = ?, updatedAt = ?
-     WHERE id = ?`,
-  ).run(
-    nextName,
-    nextStyleId,
-    nextAspectRatio,
-    JSON.stringify(nextMedia),
-    nextTimeline ? JSON.stringify(nextTimeline) : null,
-    nextStatus,
-    updatedAt,
-    id,
-  );
+  const next: ProjectRecord = {
+    ...current,
+    name: patch.name ?? current.name,
+    styleId: patch.styleId ?? current.styleId,
+    aspectRatio: patch.aspectRatio ?? current.aspectRatio,
+    media: patch.media ?? current.media,
+    timeline: nextTimeline,
+    status: patch.status ?? current.status,
+    updatedAt: new Date().toISOString(),
+  };
 
-  return getProjectById(id);
+  store.projects[idx] = next;
+  persistStore(store);
+  return next;
 }
 
 export function deleteProject(id: string): boolean {
-  const db = getDb();
-  const info = db.prepare('DELETE FROM projects WHERE id = ?').run(id);
-  return info.changes > 0;
+  const store = loadStore();
+  const before = store.projects.length;
+  store.projects = store.projects.filter((p) => p.id !== id);
+  if (store.projects.length === before) return false;
+  persistStore(store);
+  return true;
 }
 
 // ============================================================================
 // Settings Repository
 // ============================================================================
 export function getSettings(): AppSettings {
-  const db = getDb();
-  const rows = db.prepare('SELECT key, valueJson FROM settings').all() as Array<{
-    key: string;
-    valueJson: string;
-  }>;
-
+  const store = loadStore();
   const envDefaults: Partial<AppSettings> = {
     asrEngine: (process.env.ASR_DEFAULT_ENGINE as AppSettings['asrEngine']) || 'thonburian-whisper',
     aiProviderMode: process.env.GEMINI_API_KEY ? 'hybrid-free' : 'offline',
@@ -542,32 +363,14 @@ export function getSettings(): AppSettings {
     webhookUrl: process.env.WEBHOOK_URL || '',
   };
 
-  const stored: Record<string, unknown> = { ...envDefaults };
-  for (const row of rows) {
-    try {
-      stored[row.key] = JSON.parse(row.valueJson);
-    } catch {
-      // ignore corrupted key
-    }
-  }
-
-  return AppSettingsSchema.parse(stored);
+  return AppSettingsSchema.parse({ ...envDefaults, ...store.settings });
 }
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
-  const current = getSettings();
-  const merged = AppSettingsSchema.parse({ ...current, ...patch });
-  const db = getDb();
-  const stmt = db.prepare(
-    `INSERT INTO settings (key, valueJson) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET valueJson = excluded.valueJson`,
-  );
-  const tx = db.transaction(() => {
-    for (const [k, v] of Object.entries(merged)) {
-      stmt.run(k, JSON.stringify(v));
-    }
-  });
-  tx();
+  const store = loadStore();
+  const merged = AppSettingsSchema.parse({ ...getSettings(), ...patch });
+  store.settings = merged;
+  persistStore(store);
   return merged;
 }
 
@@ -575,17 +378,17 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
 // Batch Jobs & Ingested Files Repository
 // ============================================================================
 export function listBatchJobs(): BatchJobRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare('SELECT * FROM batch_jobs ORDER BY createdAt DESC LIMIT 200')
-    .all() as unknown[];
-  return rows.map((r) => BatchJobRecordSchema.parse(r));
+  const store = loadStore();
+  return [...store.batchJobs]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 200)
+    .map((j) => BatchJobRecordSchema.parse(j));
 }
 
 export function getBatchJobById(id: string): BatchJobRecord | null {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM batch_jobs WHERE id = ?').get(id);
-  return row ? BatchJobRecordSchema.parse(row) : null;
+  const store = loadStore();
+  const found = store.batchJobs.find((j) => j.id === id);
+  return found ? BatchJobRecordSchema.parse(found) : null;
 }
 
 export function createBatchJob(params: {
@@ -596,25 +399,29 @@ export function createBatchJob(params: {
   automationMode: AutomationMode;
   maxRetries?: number;
 }): BatchJobRecord {
-  const db = getDb();
-  const id = params.id || generateId('job');
+  const store = loadStore();
   const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO batch_jobs (
-      id, projectId, styleId, sourcePath, automationMode, status, stage, progress,
-      retryCount, maxRetries, errorMessage, outputMp4Path, outputSrtPath, driveUrl, createdAt, updatedAt
-    ) VALUES (?, ?, ?, ?, ?, 'queued', 'Queued', 0, 0, ?, NULL, NULL, NULL, NULL, ?, ?)`,
-  ).run(
-    id,
-    params.projectId ?? null,
-    params.styleId,
-    params.sourcePath,
-    params.automationMode,
-    params.maxRetries ?? 2,
-    now,
-    now,
-  );
-  return getBatchJobById(id)!;
+  const job: BatchJobRecord = BatchJobRecordSchema.parse({
+    id: params.id || generateId('job'),
+    projectId: params.projectId ?? null,
+    styleId: params.styleId,
+    sourcePath: params.sourcePath,
+    automationMode: params.automationMode,
+    status: 'queued',
+    stage: 'Queued',
+    progress: 0,
+    retryCount: 0,
+    maxRetries: params.maxRetries ?? 2,
+    errorMessage: null,
+    outputMp4Path: null,
+    outputSrtPath: null,
+    driveUrl: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  store.batchJobs.push(job);
+  persistStore(store);
+  return job;
 }
 
 export function updateBatchJob(
@@ -631,47 +438,32 @@ export function updateBatchJob(
     driveUrl: string | null;
   }>,
 ): BatchJobRecord | null {
-  const current = getBatchJobById(id);
-  if (!current) return null;
+  const store = loadStore();
+  const idx = store.batchJobs.findIndex((j) => j.id === id);
+  if (idx < 0) return null;
 
-  const updatedAt = new Date().toISOString();
-  const db = getDb();
-  db.prepare(
-    `UPDATE batch_jobs SET
-      projectId = ?,
-      status = ?,
-      stage = ?,
-      progress = ?,
-      retryCount = ?,
-      errorMessage = ?,
-      outputMp4Path = ?,
-      outputSrtPath = ?,
-      driveUrl = ?,
-      updatedAt = ?
-     WHERE id = ?`,
-  ).run(
-    patch.projectId !== undefined ? patch.projectId : current.projectId,
-    patch.status ?? current.status,
-    patch.stage ?? current.stage,
-    patch.progress ?? current.progress,
-    patch.retryCount ?? current.retryCount,
-    patch.errorMessage !== undefined ? patch.errorMessage : current.errorMessage,
-    patch.outputMp4Path !== undefined ? patch.outputMp4Path : current.outputMp4Path,
-    patch.outputSrtPath !== undefined ? patch.outputSrtPath : current.outputSrtPath,
-    patch.driveUrl !== undefined ? patch.driveUrl : current.driveUrl,
-    updatedAt,
-    id,
-  );
-
-  return getBatchJobById(id);
+  const current = store.batchJobs[idx];
+  const next = BatchJobRecordSchema.parse({
+    ...current,
+    projectId: patch.projectId !== undefined ? patch.projectId : current.projectId,
+    status: patch.status ?? current.status,
+    stage: patch.stage ?? current.stage,
+    progress: patch.progress ?? current.progress,
+    retryCount: patch.retryCount ?? current.retryCount,
+    errorMessage: patch.errorMessage !== undefined ? patch.errorMessage : current.errorMessage,
+    outputMp4Path: patch.outputMp4Path !== undefined ? patch.outputMp4Path : current.outputMp4Path,
+    outputSrtPath: patch.outputSrtPath !== undefined ? patch.outputSrtPath : current.outputSrtPath,
+    driveUrl: patch.driveUrl !== undefined ? patch.driveUrl : current.driveUrl,
+    updatedAt: new Date().toISOString(),
+  });
+  store.batchJobs[idx] = next;
+  persistStore(store);
+  return next;
 }
 
 export function hasIngestedSignature(fileSignature: string): boolean {
-  const db = getDb();
-  const row = db
-    .prepare('SELECT id FROM ingested_files WHERE fileSignature = ?')
-    .get(fileSignature);
-  return Boolean(row);
+  const store = loadStore();
+  return store.ingestedFiles.some((f) => f.fileSignature === fileSignature);
 }
 
 export function recordIngestedFile(params: {
@@ -679,64 +471,55 @@ export function recordIngestedFile(params: {
   fileSignature: string;
   batchJobId: string;
 }): void {
-  const db = getDb();
-  db.prepare(
-    `INSERT OR IGNORE INTO ingested_files (id, sourcePath, fileSignature, batchJobId, createdAt)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(
-    generateId('ing'),
-    params.sourcePath,
-    params.fileSignature,
-    params.batchJobId,
-    new Date().toISOString(),
-  );
+  const store = loadStore();
+  if (store.ingestedFiles.some((f) => f.fileSignature === params.fileSignature)) return;
+  store.ingestedFiles.push({
+    id: generateId('ing'),
+    sourcePath: params.sourcePath,
+    fileSignature: params.fileSignature,
+    batchJobId: params.batchJobId,
+    createdAt: new Date().toISOString(),
+  });
+  persistStore(store);
 }
 
 export function getNextQueuedBatchJob(): BatchJobRecord | null {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT * FROM batch_jobs
-       WHERE status = 'queued'
-       ORDER BY createdAt ASC
-       LIMIT 1`,
-    )
-    .get();
-  return row ? BatchJobRecordSchema.parse(row) : null;
+  const store = loadStore();
+  const queued = store.batchJobs
+    .filter((j) => j.status === 'queued')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return queued[0] ? BatchJobRecordSchema.parse(queued[0]) : null;
 }
 
 export function recoverInterruptedBatchJobs(): number {
-  const db = getDb();
-  const stuck = db
-    .prepare(
-      `SELECT * FROM batch_jobs WHERE status IN ('processing', 'rendering', 'uploading')`,
-    )
-    .all() as Array<{
-    id: string;
-    retryCount: number;
-    maxRetries: number;
-  }>;
-
+  const store = loadStore();
   const now = new Date().toISOString();
   let recovered = 0;
-  for (const job of stuck) {
+
+  store.batchJobs = store.batchJobs.map((job) => {
+    if (!['processing', 'rendering', 'uploading'].includes(job.status)) return job;
+    recovered++;
     const nextRetry = job.retryCount + 1;
     if (nextRetry >= job.maxRetries) {
-      db.prepare(
-        `UPDATE batch_jobs
-         SET status = 'failed', stage = 'Failed (Interrupted)', retryCount = ?,
-             errorMessage = 'Job interrupted before completion and exceeded max retries', updatedAt = ?
-         WHERE id = ?`,
-      ).run(nextRetry, now, job.id);
-    } else {
-      db.prepare(
-        `UPDATE batch_jobs
-         SET status = 'queued', stage = 'Re-queued after restart', progress = 0,
-             retryCount = ?, updatedAt = ?
-         WHERE id = ?`,
-      ).run(nextRetry, now, job.id);
+      return {
+        ...job,
+        status: 'failed' as const,
+        stage: 'Failed (Interrupted)',
+        retryCount: nextRetry,
+        errorMessage: 'Job interrupted before completion and exceeded max retries',
+        updatedAt: now,
+      };
     }
-    recovered++;
-  }
+    return {
+      ...job,
+      status: 'queued' as const,
+      stage: 'Re-queued after restart',
+      progress: 0,
+      retryCount: nextRetry,
+      updatedAt: now,
+    };
+  });
+
+  if (recovered > 0) persistStore(store);
   return recovered;
 }

@@ -1,6 +1,6 @@
 {
   "name": "@88cut/web",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -10,12 +10,9 @@
   },
   "dependencies": {
     "@google/genai": "^0.12.0",
-    "@mediapipe/tasks-vision": "^1.5.0",
-    "@remotion/bundler": "^4.0.285",
+    "@mediapipe/tasks-vision": "^0.10.22-rc.20250304",
     "@remotion/media-utils": "^4.0.285",
     "@remotion/player": "^4.0.285",
-    "@remotion/renderer": "^4.0.285",
-    "better-sqlite3": "^11.8.1",
     "chokidar": "^4.0.3",
     "googleapis": "^146.0.0",
     "lucide-react": "^0.475.0",
@@ -27,7 +24,6 @@
     "zustand": "^5.0.3"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -35,9 +31,5 @@
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3"
-  },
-  "allowScripts": {
-    "better-sqlite3@11.10.0": true,
-    "esbuild@0.28.1": true
   }
 }
