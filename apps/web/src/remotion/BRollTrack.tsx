@@ -1,8 +1,8 @@
 import React from 'react';
 import {
   AbsoluteFill,
-  OffthreadVideo,
   Sequence,
+  Video,
   interpolate,
   spring,
   useCurrentFrame,
@@ -30,6 +30,8 @@ const BRollOverlayItem: React.FC<{
   let extraTransform = '';
   let blurPx = 0;
   let flashOpacity = 0;
+  let clipPath: string | undefined;
+  let extraFilter = '';
 
   if (trType === 'cross-dissolve') {
     const fadeIn = interpolate(frame, [0, trDur], [0, 1], { extrapolateRight: 'clamp' });
@@ -53,16 +55,32 @@ const BRollOverlayItem: React.FC<{
     opacity = interpolate(frame, [0, trDur * 0.5], [0, 1], { extrapolateRight: 'clamp' });
     extraTransform = `scale(${z.toFixed(4)})`;
   } else if (trType === 'flash' && frame < trDur) {
-    // Warm peach-white light leak flash matching @camtcmu transitions
     flashOpacity = interpolate(frame, [0, trDur], [0.85, 0], { extrapolateRight: 'clamp' });
+  } else if (trType === 'slide-up' && frame < trDur) {
+    const spr = spring({
+      frame,
+      fps,
+      config: { damping: 17, stiffness: 220, mass: 0.65 },
+    });
+    const ty = interpolate(spr, [0, 1], [100, 0]);
+    extraTransform = `translateY(${ty.toFixed(2)}%)`;
+  } else if (trType === 'glitch' && frame < trDur) {
+    const progress = frame / trDur;
+    const jitter = Math.sin(frame * 29.1) * (1 - progress) * 18;
+    extraTransform = `translateX(${jitter.toFixed(1)}px) scale(${(1 + (1 - progress) * 0.08).toFixed(3)})`;
+    extraFilter = `contrast(1.3) saturate(1.45) hue-rotate(${Math.round((1 - progress) * 75)}deg)`;
+  } else if (trType === 'wipe-left' && frame < trDur) {
+    const reveal = interpolate(frame, [0, trDur], [100, 0], { extrapolateRight: 'clamp' });
+    clipPath = `inset(0 ${reveal.toFixed(1)}% 0 0)`;
   }
 
   const startFrom = Math.max(0, Math.round(overlay.sourceStartSec * fps));
   const endAt = Math.max(startFrom + 1, Math.round(overlay.sourceEndSec * fps));
 
-  const filter = [blurPx > 0.2 ? `blur(${blurPx.toFixed(1)}px)` : '', previewLutFilter]
-    .filter(Boolean)
-    .join(' ') || undefined;
+  const filter =
+    [blurPx > 0.2 ? `blur(${blurPx.toFixed(1)}px)` : '', extraFilter, previewLutFilter]
+      .filter(Boolean)
+      .join(' ') || undefined;
 
   const isSplitTop = overlay.layout === 'split-top';
 
@@ -73,11 +91,12 @@ const BRollOverlayItem: React.FC<{
         opacity,
         overflow: 'hidden',
         transform: extraTransform || undefined,
+        clipPath,
         borderBottom: isSplitTop ? '3px solid rgba(255, 255, 255, 0.85)' : undefined,
         boxShadow: isSplitTop ? '0 10px 28px rgba(0, 0, 0, 0.45)' : undefined,
       }}
     >
-      <OffthreadVideo
+      <Video
         src={overlay.src}
         startFrom={startFrom}
         endAt={endAt}

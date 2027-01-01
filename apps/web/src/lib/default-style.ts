@@ -52,7 +52,7 @@ export const CAMT_CMU_STYLE_BLUEPRINT: StyleBlueprint = {
     brollLayout: 'mixed',
   },
   transitionRules: {
-    preferredTypes: ['cut', 'flash', 'whip-pan', 'zoom-blur'],
+    preferredTypes: ['whip-pan', 'flash', 'zoom-blur', 'slide-up', 'wipe-left', 'cross-dissolve'],
     useSfxOnTransition: true,
   },
   audioRules: {

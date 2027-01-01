@@ -221,6 +221,7 @@ export const CenterStage: React.FC = () => {
             controls={false}
             clickToPlay
             doubleClickToFullscreen
+            acknowledgeRemotionLicense
           />
         </div>
       </div>

@@ -2,15 +2,14 @@
 
 import React, { useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
-  Film,
-  FolderPlus,
   Music,
-  Palette,
   Pause,
   Play,
-  RefreshCw,
+  Plus,
   Scissors,
   Trash2,
   Type,
@@ -18,6 +17,13 @@ import {
   Volume2,
 } from 'lucide-react';
 import { ensureVaultFontsLoaded } from '@/lib/fonts';
+import {
+  clientGenerateId,
+  deleteMediaBlob,
+  probeBrowserVideo,
+  resolveClipUrl,
+  saveMediaBlob,
+} from '@/lib/web-storage';
 import { getActiveProject, useStudioStore, type VaultAssetWithUrl } from '@/store/studio-store';
 import type { AssetType, ProjectMediaItem } from '@/types/timeline';
 
@@ -27,11 +33,14 @@ interface LeftPanelProps {
 
 const MediaClipCard: React.FC<{
   clip: ProjectMediaItem;
+  index: number;
+  total: number;
   onToggleRole: (id: string) => void;
+  onMove: (id: string, dir: -1 | 1) => void;
   onDelete: (id: string) => void;
-}> = ({ clip, onToggleRole, onDelete }) => {
+}> = ({ clip, index, total, onToggleRole, onMove, onDelete }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const src = `/api/media/${clip.filePath.split('/').map(encodeURIComponent).join('/')}`;
+  const src = resolveClipUrl(clip);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const vid = videoRef.current;
@@ -47,49 +56,73 @@ const MediaClipCard: React.FC<{
         onMouseMove={handleMouseMove}
         className="relative h-24 bg-black/80 cursor-ew-resize overflow-hidden"
       >
-        <video
-          ref={videoRef}
-          src={src}
-          muted
-          preload="metadata"
-          playsInline
-          className="w-full h-full object-cover"
-        />
+        {src ? (
+          <video
+            ref={videoRef}
+            src={src}
+            muted
+            preload="metadata"
+            playsInline
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-[10px] text-ink-muted">
+            Re-add file
+          </div>
+        )}
         <button
           type="button"
           onClick={() => onToggleRole(clip.id)}
-          title="Click to switch A-Roll / B-Roll"
-          className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide border ${
+          title="คลิกเพื่อสลับ A-Roll (คลิปพูดหลัก) / B-Roll (ภาพประกอบ)"
+          className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide border transition-colors ${
             clip.role === 'a-roll'
-              ? 'bg-accent-blue/90 text-white border-accent-blue'
-              : clip.role === 'b-roll'
-                ? 'bg-accent-green/90 text-black border-accent-green'
-                : 'bg-panel/85 text-ink-secondary border-hairline'
+              ? 'bg-accent-blue text-white border-accent-blue'
+              : 'bg-accent-green text-black border-accent-green'
           }`}
         >
-          {clip.role === 'a-roll' ? 'A-Roll' : clip.role === 'b-roll' ? 'B-Roll' : 'Auto'}
+          {clip.role === 'a-roll' ? 'A-Roll · หลัก' : 'B-Roll · ซ้อน'}
         </button>
         <span className="absolute bottom-1 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-white tabular-nums">
           {clip.durationSec.toFixed(1)}s
         </span>
       </div>
-      <div className="px-2 py-1.5 flex items-center justify-between gap-2">
+      <div className="px-2 py-1.5 flex items-center justify-between gap-1">
         <div className="min-w-0">
-          <div className="text-[12px] text-ink-primary truncate" title={clip.name}>
-            {clip.name}
+          <div className="text-[11px] text-ink-primary truncate" title={clip.name}>
+            {index + 1}. {clip.name}
           </div>
           <div className="text-[10px] text-ink-muted tabular-nums">
-            {clip.width}×{clip.height} · {clip.fps}fps
+            {clip.width}×{clip.height} · {(clip.sizeBytes / (1024 * 1024)).toFixed(1)} MB
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => onDelete(clip.id)}
-          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-hover text-ink-muted hover:text-accent-red transition-opacity"
-          title="Remove clip"
-        >
-          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            disabled={index === 0}
+            onClick={() => onMove(clip.id, -1)}
+            className="p-1 rounded hover:bg-hover text-ink-muted hover:text-ink-primary disabled:opacity-25"
+            title="Move Up"
+          >
+            <ArrowUp className="w-3 h-3" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            disabled={index === total - 1}
+            onClick={() => onMove(clip.id, 1)}
+            className="p-1 rounded hover:bg-hover text-ink-muted hover:text-ink-primary disabled:opacity-25"
+            title="Move Down"
+          >
+            <ArrowDown className="w-3 h-3" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(clip.id)}
+            className="p-1 rounded hover:bg-hover text-ink-muted hover:text-accent-red"
+            title="Remove clip"
+          >
+            <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -102,26 +135,22 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
   const styles = useStudioStore((s) => s.styles);
   const assets = useStudioStore((s) => s.assets);
   const autoEditStatus = useStudioStore((s) => s.autoEditStatus);
+  const scriptDraft = useStudioStore((s) => s.scriptDraft);
 
   const setLeftTab = useStudioStore((s) => s.setLeftTab);
   const setLeftCollapsed = useStudioStore((s) => s.setLeftCollapsed);
   const upsertProject = useStudioStore((s) => s.upsertProject);
-  const setStyles = useStudioStore((s) => s.setStyles);
   const setAssets = useStudioStore((s) => s.setAssets);
   const mutateTimeline = useStudioStore((s) => s.mutateTimeline);
+  const setScriptDraft = useStudioStore((s) => s.setScriptDraft);
 
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [vaultFilter, setVaultFilter] = useState<'all' | AssetType>('all');
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
-
-  // Reference Style Extractor state
-  const [extractOpen, setExtractOpen] = useState(false);
-  const [extractName, setExtractName] = useState('');
-  const [extracting, setExtracting] = useState(false);
-  const [extractMessage, setExtractMessage] = useState<string | null>(null);
-  const refFilesRef = useRef<HTMLInputElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
 
   if (leftCollapsed) {
     return (
@@ -138,129 +167,125 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
     );
   }
 
+  /**
+   * Multi-clip local browser ingestion (IndexedDB + ObjectURL).
+   * Never auto-starts editing before the user finishes adding all A-Roll + B-Roll clips!
+   */
   async function handleMediaUpload(files: FileList | null) {
     if (!files || files.length === 0 || !activeProject) return;
     setUploadingMedia(true);
+    setUploadError(null);
+
     try {
-      const form = new FormData();
-      Array.from(files).forEach((f) => form.append('files', f));
-      const res = await fetch(`/api/projects/${activeProject.id}/media`, {
-        method: 'POST',
-        body: form,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { project: typeof activeProject };
-        upsertProject(data.project);
+      const added: ProjectMediaItem[] = [];
+      const hasExistingARoll = activeProject.media.some((m) => m.role === 'a-roll');
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const isVideo =
+          file.type.startsWith('video/') ||
+          /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(file.name);
+        if (!isVideo) continue;
+
+        const clipId = clientGenerateId('clip');
+        const url = await saveMediaBlob(clipId, file);
+        const probe = await probeBrowserVideo(file, url);
+
+        // Smart default: first clip in project = A-Roll, additional clips = B-Roll (user can toggle anytime!)
+        const role: ProjectMediaItem['role'] =
+          !hasExistingARoll && added.length === 0 ? 'a-roll' : 'b-roll';
+
+        added.push({
+          id: clipId,
+          name: file.name,
+          filePath: `idb://${clipId}`,
+          mediaUrl: url,
+          role,
+          durationSec: probe.durationSec,
+          width: probe.width,
+          height: probe.height,
+          fps: probe.fps,
+          hasAudio: probe.hasAudio,
+          sizeBytes: file.size,
+        });
       }
+
+      if (added.length === 0) {
+        setUploadError('ไม่พบไฟล์วิดีโอที่รองรับ (รองรับ MP4, MOV, WebM, MKV)');
+        return;
+      }
+
+      upsertProject({
+        ...activeProject,
+        media: [...activeProject.media, ...added],
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'เพิ่มคลิปไม่สำเร็จ');
     } finally {
       setUploadingMedia(false);
+      // CRITICAL: always reset file input so user can add more clips repeatedly!
+      if (mediaInputRef.current) mediaInputRef.current.value = '';
     }
   }
 
-  async function handleToggleRole(clipId: string) {
+  function handleToggleRole(clipId: string) {
     if (!activeProject) return;
     const nextMedia = activeProject.media.map((m) =>
       m.id === clipId
         ? { ...m, role: (m.role === 'a-roll' ? 'b-roll' : 'a-roll') as ProjectMediaItem['role'] }
         : m,
     );
-    const res = await fetch(`/api/projects/${activeProject.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ media: nextMedia }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { project: typeof activeProject };
-      upsertProject(data.project);
-    }
+    upsertProject({ ...activeProject, media: nextMedia, updatedAt: new Date().toISOString() });
+  }
+
+  function handleMoveClip(clipId: string, dir: -1 | 1) {
+    if (!activeProject) return;
+    const idx = activeProject.media.findIndex((m) => m.id === clipId);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= activeProject.media.length) return;
+    const next = [...activeProject.media];
+    const [item] = next.splice(idx, 1);
+    next.splice(target, 0, item);
+    upsertProject({ ...activeProject, media: next, updatedAt: new Date().toISOString() });
   }
 
   async function handleDeleteClip(clipId: string) {
     if (!activeProject) return;
+    await deleteMediaBlob(clipId);
     const nextMedia = activeProject.media.filter((m) => m.id !== clipId);
-    const res = await fetch(`/api/projects/${activeProject.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ media: nextMedia }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { project: typeof activeProject };
-      upsertProject(data.project);
-    }
-  }
-
-  async function handleExtractStyle(e: React.FormEvent) {
-    e.preventDefault();
-    const files = refFilesRef.current?.files;
-    if (!files || files.length === 0) return;
-    setExtracting(true);
-    setExtractMessage(null);
-    try {
-      const form = new FormData();
-      if (extractName.trim()) form.append('name', extractName.trim());
-      Array.from(files)
-        .slice(0, 2)
-        .forEach((f) => form.append('files', f));
-      const res = await fetch('/api/styles/extract', { method: 'POST', body: form });
-      const data = (await res.json()) as {
-        style?: { id: string; name: string; slug: string };
-        provider?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.style) {
-        setExtractMessage(data.error || 'Extraction failed');
-        return;
-      }
-      const listRes = await fetch('/api/styles');
-      if (listRes.ok) {
-        const listData = (await listRes.json()) as { styles: typeof styles };
-        setStyles(listData.styles);
-      }
-      setExtractMessage(
-        `Saved "${data.style.name}" (${data.provider}) · Inbox: storage/inbox/${data.style.slug}/`,
-      );
-      setExtractName('');
-      if (refFilesRef.current) refFilesRef.current.value = '';
-    } finally {
-      setExtracting(false);
-    }
+    upsertProject({ ...activeProject, media: nextMedia, updatedAt: new Date().toISOString() });
   }
 
   async function handleVaultUpload(type: AssetType, files: FileList | null) {
     if (!files || files.length === 0) return;
     setUploadingAsset(true);
     try {
+      const nextAssets = [...assets];
       for (const file of Array.from(files)) {
-        const form = new FormData();
-        form.append('type', type);
-        form.append('file', file);
-        await fetch('/api/assets', { method: 'POST', body: form });
+        const id = clientGenerateId(type);
+        const url = await saveMediaBlob(id, file);
+        nextAssets.push({
+          id,
+          type,
+          name: file.name.replace(/\.[^.]+$/, ''),
+          filePath: `idb://${id}`,
+          url,
+          tags: [type, 'custom'],
+          createdAt: new Date().toISOString(),
+        });
       }
-      const res = await fetch('/api/assets');
-      if (res.ok) {
-        const data = (await res.json()) as { assets: VaultAssetWithUrl[] };
-        setAssets(data.assets);
-        await ensureVaultFontsLoaded(data.assets);
-      }
+      setAssets(nextAssets);
+      await ensureVaultFontsLoaded(nextAssets);
     } finally {
       setUploadingAsset(false);
     }
   }
 
   async function handleDeleteAsset(id: string) {
-    await fetch(`/api/assets/${id}`, { method: 'DELETE' });
+    if (id.startsWith('builtin-')) return;
+    await deleteMediaBlob(id);
     setAssets(assets.filter((a) => a.id !== id));
-  }
-
-  async function handleRescanBpm(id: string) {
-    const res = await fetch(`/api/assets/${id}`, { method: 'POST' });
-    if (res.ok) {
-      const listRes = await fetch('/api/assets');
-      if (listRes.ok) {
-        const data = (await listRes.json()) as { assets: VaultAssetWithUrl[] };
-        setAssets(data.assets);
-      }
-    }
   }
 
   function toggleAudioPreview(asset: VaultAssetWithUrl) {
@@ -279,25 +304,20 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
   }
 
   function applyVaultAssetToTimeline(asset: VaultAssetWithUrl) {
-    if (asset.type === 'lut') {
-      mutateTimeline((tl) => ({
-        ...tl,
-        meta: { ...tl.meta, lutPath: asset.filePath },
-      }));
-    } else if (asset.type === 'font') {
+    if (asset.type === 'font') {
       mutateTimeline((tl) => ({
         ...tl,
         meta: {
           ...tl.meta,
           captionStyle: {
-            preset: tl.meta.captionStyle?.preset ?? 'pop-highlight',
+            preset: tl.meta.captionStyle?.preset ?? 'camt-brand',
             fontFamily: asset.name,
             headlineFontFamily: tl.meta.captionStyle?.headlineFontFamily ?? 'CMU',
-            fontSize: tl.meta.captionStyle?.fontSize ?? 56,
+            fontSize: tl.meta.captionStyle?.fontSize ?? 54,
             primaryColor: tl.meta.captionStyle?.primaryColor ?? '#FFFFFF',
-            highlightColor: tl.meta.captionStyle?.highlightColor ?? '#FFD60A',
-            strokeColor: tl.meta.captionStyle?.strokeColor ?? '#0A0A0C',
-            positionYPercent: tl.meta.captionStyle?.positionYPercent ?? 74,
+            highlightColor: tl.meta.captionStyle?.highlightColor ?? '#6D28D9',
+            strokeColor: tl.meta.captionStyle?.strokeColor ?? '#EA580C',
+            positionYPercent: tl.meta.captionStyle?.positionYPercent ?? 75,
             maxWordsPerLine: tl.meta.captionStyle?.maxWordsPerLine ?? 5,
           },
         },
@@ -308,21 +328,39 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
         bgmTrack: {
           assetId: asset.id,
           src: asset.url,
-          volume: tl.bgmTrack?.volume ?? 0.14,
-          duckedVolume: tl.bgmTrack?.duckedVolume ?? 0.05,
-          bpm: asset.bpm,
+          volume: tl.bgmTrack?.volume ?? 0.16,
+          duckedVolume: tl.bgmTrack?.duckedVolume ?? 0.055,
+          bpm: asset.bpm ?? 118,
           beatFrames: (asset.beatTimesSec ?? []).map((t) => Math.round(t * (tl.meta.fps || 30))),
           duckingWindows: tl.bgmTrack?.duckingWindows ?? [],
         },
       }));
+    } else if (asset.type === 'sfx') {
+      const currentFrame = useStudioStore.getState().currentFrame;
+      mutateTimeline((tl) => ({
+        ...tl,
+        sfxEvents: [
+          ...tl.sfxEvents,
+          {
+            id: clientGenerateId('sfx'),
+            assetId: asset.id,
+            src: asset.url,
+            startFrame: Math.max(0, currentFrame),
+            volume: 0.72,
+          },
+        ],
+      }));
     }
   }
 
+  const mediaList = activeProject?.media ?? [];
+  const aRollCount = mediaList.filter((m) => m.role === 'a-roll').length;
+  const bRollCount = mediaList.filter((m) => m.role === 'b-roll').length;
   const filteredAssets =
     vaultFilter === 'all' ? assets : assets.filter((a) => a.type === vaultFilter);
 
   return (
-    <aside className="w-[270px] shrink-0 bg-panel border-r border-hairline flex flex-col min-h-0 select-none">
+    <aside className="w-[278px] shrink-0 bg-panel border-r border-hairline flex flex-col min-h-0 select-none">
       {/* Segmented Control + Collapse */}
       <div className="h-10 px-2 border-b border-hairline flex items-center justify-between gap-1.5">
         <div className="flex-1 grid grid-cols-3 rounded-md bg-elevated border border-hairline p-0.5">
@@ -330,7 +368,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
             [
               ['media', 'Media'],
               ['styles', 'Styles'],
-              ['vault', 'Vault'],
+              ['vault', 'SFX/BGM'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -368,14 +406,21 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                 e.preventDefault();
                 void handleMediaUpload(e.dataTransfer.files);
               }}
-              className="block rounded-lg border border-dashed border-hairline bg-elevated/60 hover:bg-elevated px-3 py-4 text-center cursor-pointer transition-colors"
+              className="block rounded-lg border border-dashed border-hairline bg-elevated/60 hover:bg-elevated px-3 py-3.5 text-center cursor-pointer transition-colors"
             >
-              <Upload className="w-4 h-4 mx-auto text-ink-secondary mb-1.5" strokeWidth={1.5} />
+              <Upload className="w-4 h-4 mx-auto text-ink-secondary mb-1" strokeWidth={1.5} />
               <div className="text-[12px] font-medium text-ink-primary">
-                {uploadingMedia ? 'Uploading footage…' : 'Drop A-Roll & B-Roll'}
+                {uploadingMedia
+                  ? 'กำลังเพิ่มคลิป...'
+                  : mediaList.length > 0
+                    ? '+ เพิ่มคลิป A-Roll / B-Roll อีก'
+                    : 'ลากหรือเลือกหลายคลิปได้เลย'}
               </div>
-              <div className="text-[11px] text-ink-muted mt-0.5">MP4, MOV, WebM, MKV</div>
+              <div className="text-[10px] text-ink-muted mt-0.5">
+                ใส่ได้ไม่จำกัดไฟล์ · MP4, MOV, WebM (ไม่ตัดเองจนกว่าจะกด)
+              </div>
               <input
+                ref={mediaInputRef}
                 type="file"
                 multiple
                 accept="video/*"
@@ -384,34 +429,70 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
               />
             </label>
 
-            {activeProject && activeProject.media.length > 0 ? (
-              <button
-                type="button"
-                onClick={onRunAutoEdit}
-                disabled={autoEditStatus.running}
-                className="w-full h-8 rounded-md bg-elevated hover:bg-hover border border-accent-blue/40 text-accent-blue text-[12px] font-medium flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
-              >
-                <Scissors className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span className="tabular-nums">
-                  {autoEditStatus.running
-                    ? `${autoEditStatus.stage} · ${autoEditStatus.progress}%`
-                    : 'Run Auto-Edit Director'}
-                </span>
-              </button>
+            {uploadError ? (
+              <div className="px-2.5 py-1.5 rounded-md bg-accent-red/10 border border-accent-red/30 text-[11px] text-accent-red">
+                {uploadError}
+              </div>
+            ) : null}
+
+            {mediaList.length > 0 ? (
+              <>
+                <div className="flex items-center justify-between text-[11px] text-ink-secondary px-0.5 tabular-nums">
+                  <span>
+                    ทั้งหมด <strong className="text-ink-primary">{mediaList.length}</strong> คลิป
+                  </span>
+                  <span>
+                    A-Roll: {aRollCount} · B-Roll: {bRollCount}
+                  </span>
+                </div>
+
+                {/* Optional Script Box for Instant Accurate Thai Subtitles */}
+                <div className="rounded-lg bg-elevated border border-hairline p-2 space-y-1">
+                  <div className="text-[10px] font-medium text-ink-secondary">
+                    สคริปต์ซับไทย (ไม่บังคับ · 1 บรรทัด = 1 ซับ)
+                  </div>
+                  <textarea
+                    value={scriptDraft}
+                    onChange={(e) => setScriptDraft(e.target.value)}
+                    rows={2}
+                    placeholder="วางบทพูดไทยที่นี่ หรือใส่ Gemini Key ใน Settings เพื่อถอดเสียงอัตโนมัติ..."
+                    className="w-full rounded bg-panel border border-hairline px-2 py-1 text-[11px] text-ink-primary placeholder:text-ink-muted outline-none focus:border-accent-blue resize-none"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onRunAutoEdit}
+                  disabled={autoEditStatus.running}
+                  className="w-full h-9 rounded-md bg-accent-blue hover:bg-accent-blue/90 text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  <Scissors className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span className="tabular-nums">
+                    {autoEditStatus.running
+                      ? `${autoEditStatus.stage} · ${autoEditStatus.progress}%`
+                      : 'Auto-Edit พร้อมส่ง (SFX + BGM)'}
+                  </span>
+                </button>
+              </>
             ) : null}
 
             <div className="space-y-2">
-              {(activeProject?.media ?? []).map((clip) => (
+              {mediaList.map((clip, idx) => (
                 <MediaClipCard
                   key={clip.id}
                   clip={clip}
-                  onToggleRole={(id) => void handleToggleRole(id)}
+                  index={idx}
+                  total={mediaList.length}
+                  onToggleRole={handleToggleRole}
+                  onMove={handleMoveClip}
                   onDelete={(id) => void handleDeleteClip(id)}
                 />
               ))}
-              {(!activeProject || activeProject.media.length === 0) && (
-                <div className="text-center py-6 text-[11px] text-ink-muted">
-                  No clips in this project yet.
+              {mediaList.length === 0 && (
+                <div className="text-center py-5 text-[11px] text-ink-muted leading-relaxed">
+                  เลือกคลิปพูดหลัก (A-Roll) + คลิปภาพประกอบ (B-Roll)
+                  <br />
+                  ให้ครบก่อน แล้วค่อยกด <strong className="text-ink-secondary">Auto-Edit พร้อมส่ง</strong>
                 </div>
               )}
             </div>
@@ -420,243 +501,192 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
 
         {/* STYLES TAB */}
         {leftTab === 'styles' ? (
-          <>
-            <button
-              type="button"
-              onClick={() => setExtractOpen((o) => !o)}
-              className="w-full h-8 rounded-md bg-elevated hover:bg-hover border border-hairline text-[12px] font-medium text-ink-primary flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <FolderPlus className="w-3.5 h-3.5 text-accent-blue" strokeWidth={1.5} />
-              <span>Extract from Ref Video</span>
-            </button>
-
-            {extractOpen ? (
-              <form
-                onSubmit={(e) => void handleExtractStyle(e)}
-                className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2"
-              >
-                <div className="text-[11px] font-medium text-ink-secondary">
-                  Upload 1–2 previously edited reference videos
-                </div>
-                <input
-                  type="text"
-                  placeholder="Style profile name (e.g. Fast Tech Thai)"
-                  value={extractName}
-                  onChange={(e) => setExtractName(e.target.value)}
-                  className="w-full h-7 px-2 rounded bg-panel border border-hairline text-[12px] text-ink-primary outline-none focus:border-accent-blue"
-                />
-                <input
-                  ref={refFilesRef}
-                  type="file"
-                  multiple
-                  accept="video/*"
-                  className="w-full text-[11px] text-ink-secondary file:mr-2 file:px-2 file:py-1 file:rounded file:border-0 file:bg-hover file:text-ink-primary"
-                />
-                <button
-                  type="submit"
-                  disabled={extracting}
-                  className="w-full h-7 rounded bg-accent-blue text-white text-[12px] font-medium disabled:opacity-50"
-                >
-                  {extracting ? 'Extracting Blueprint…' : 'Analyze & Save Style'}
-                </button>
-                {extractMessage ? (
-                  <div className="text-[11px] text-accent-green leading-snug">{extractMessage}</div>
-                ) : null}
-              </form>
-            ) : null}
-
-            <div className="space-y-2">
-              {styles.map((style) => {
-                const isSelected = activeProject?.styleId === style.id;
-                return (
-                  <div
-                    key={style.id}
-                    onClick={async () => {
-                      if (!activeProject) return;
-                      const res = await fetch(`/api/projects/${activeProject.id}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ styleId: style.id }),
-                      });
-                      if (res.ok) {
-                        const d = (await res.json()) as { project: typeof activeProject };
-                        upsertProject(d.project);
-                      }
-                    }}
-                    className={`rounded-lg p-2.5 border cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-accent-blue/10 border-accent-blue/50'
-                        : 'bg-elevated border-hairline hover:bg-hover'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-semibold text-ink-primary truncate">
-                        {style.name}
-                      </span>
-                      <span className="text-[10px] tabular-nums text-ink-muted">
-                        {style.aspectRatio}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-ink-secondary mt-1 line-clamp-2 leading-relaxed">
-                      {style.description}
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-1 text-[10px] text-ink-muted">
-                      <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline">
-                        {style.pacing.jumpCutTightness}
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline">
-                        {style.captionStyle.preset}
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline font-mono truncate max-w-full">
-                        inbox/{style.slug}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+          <div className="space-y-2">
+            <div className="text-[11px] text-ink-secondary px-0.5">
+              สไตล์สำเร็จรูปพร้อมฟอนต์ CMU &amp; LINE Seed Sans TH
             </div>
-          </>
-        ) : null}
-
-        {/* VAULT TAB */}
-        {leftTab === 'vault' ? (
-          <>
-            <div className="grid grid-cols-5 gap-1">
-              {(
-                [
-                  ['all', 'All'],
-                  ['bgm', 'BGM'],
-                  ['sfx', 'SFX'],
-                  ['font', 'Font'],
-                  ['lut', 'LUT'],
-                ] as const
-              ).map(([k, label]) => (
+            {styles.map((st) => {
+              const isSelected = activeProject?.styleId === st.id;
+              return (
                 <button
-                  key={k}
+                  key={st.id}
                   type="button"
-                  onClick={() => setVaultFilter(k)}
-                  className={`py-1 rounded text-[10px] font-medium border transition-colors ${
-                    vaultFilter === k
-                      ? 'bg-hover border-hairline text-ink-primary'
-                      : 'border-transparent text-ink-secondary hover:text-ink-primary'
+                  onClick={() => {
+                    if (!activeProject) return;
+                    const nextTl = activeProject.timeline
+                      ? {
+                          ...activeProject.timeline,
+                          meta: {
+                            ...activeProject.timeline.meta,
+                            styleId: st.id,
+                            captionStyle: st.captionStyle,
+                          },
+                          outroCard: activeProject.timeline.outroCard
+                            ? { ...activeProject.timeline.outroCard, enabled: st.outroEnabled }
+                            : {
+                                enabled: st.outroEnabled,
+                                durationFrames: 45,
+                                imageSrc: '/brand/camt-logo.png',
+                              },
+                        }
+                      : null;
+                    upsertProject({
+                      ...activeProject,
+                      styleId: st.id,
+                      timeline: nextTl,
+                      updatedAt: new Date().toISOString(),
+                    });
+                  }}
+                  className={`w-full text-left rounded-lg p-2.5 border transition-colors ${
+                    isSelected
+                      ? 'bg-accent-blue/10 border-accent-blue/50'
+                      : 'bg-elevated border-hairline hover:bg-hover'
                   }`}
                 >
-                  {label}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-ink-primary truncate">
+                      {st.name}
+                    </span>
+                    <span className="text-[10px] text-ink-muted tabular-nums">
+                      {st.aspectRatio}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-ink-secondary mt-1 line-clamp-2">
+                    {st.description}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1 text-[10px] text-ink-muted">
+                    <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline">
+                      {st.captionStyle.preset}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline">
+                      {st.captionStyle.fontFamily}
+                    </span>
+                    {st.outroEnabled ? (
+                      <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline text-accent-amber">
+                        CAMT Outro
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {/* VAULT TAB (Built-in SFX + BGM + Custom Uploads) */}
+        {leftTab === 'vault' ? (
+          <>
+            <div className="grid grid-cols-4 gap-1 rounded-md bg-elevated border border-hairline p-0.5">
+              {(['all', 'sfx', 'bgm', 'font'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setVaultFilter(f)}
+                  className={`py-0.5 text-[10px] font-medium uppercase rounded ${
+                    vaultFilter === f
+                      ? 'bg-hover text-ink-primary'
+                      : 'text-ink-secondary hover:text-ink-primary'
+                  }`}
+                >
+                  {f}
                 </button>
               ))}
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  ['bgm', 'Add BGM', '.mp3,.wav,.m4a,.aac,.ogg'],
-                  ['sfx', 'Add SFX', '.mp3,.wav,.m4a,.aac,.ogg'],
-                  ['font', 'Add Font', '.ttf,.otf,.woff,.woff2'],
-                  ['lut', 'Add LUT', '.cube'],
+                  ['sfx', 'Add SFX', 'audio/*'],
+                  ['bgm', 'Add BGM', 'audio/*'],
+                  ['font', 'Add Font', '.ttf,.otf,.woff2'],
                 ] as const
               ).map(([type, label, accept]) => (
                 <label
                   key={type}
-                  className="h-7 px-2 rounded bg-elevated hover:bg-hover border border-hairline text-[11px] text-ink-primary flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                  className="h-7 rounded-md bg-elevated hover:bg-hover border border-hairline text-[10px] font-medium text-ink-secondary hover:text-ink-primary flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <Upload className="w-3 h-3 text-ink-secondary" strokeWidth={1.5} />
-                  <span>{uploadingAsset ? '…' : label}</span>
+                  <Plus className="w-3 h-3" strokeWidth={1.5} />
+                  <span>{uploadingAsset ? '...' : label}</span>
                   <input
                     type="file"
-                    multiple
                     accept={accept}
+                    multiple
                     className="hidden"
-                    onChange={(e) => void handleVaultUpload(type, e.target.files)}
+                    onChange={(e) => {
+                      void handleVaultUpload(type, e.target.files);
+                      e.target.value = '';
+                    }}
                   />
                 </label>
               ))}
             </div>
 
             <div className="space-y-1.5">
-              {filteredAssets.map((asset) => (
-                <div
-                  key={asset.id}
-                  className="rounded-md bg-elevated border border-hairline p-2 flex items-center justify-between gap-2"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {asset.type === 'bgm' ? (
-                      <Music className="w-3.5 h-3.5 text-accent-blue shrink-0" strokeWidth={1.5} />
-                    ) : asset.type === 'sfx' ? (
-                      <Volume2 className="w-3.5 h-3.5 text-accent-amber shrink-0" strokeWidth={1.5} />
-                    ) : asset.type === 'font' ? (
-                      <Type className="w-3.5 h-3.5 text-ink-secondary shrink-0" strokeWidth={1.5} />
-                    ) : (
-                      <Palette className="w-3.5 h-3.5 text-accent-green shrink-0" strokeWidth={1.5} />
-                    )}
-                    <div className="min-w-0">
-                      <div
-                        className="text-[12px] text-ink-primary truncate"
-                        style={asset.type === 'font' ? { fontFamily: `"${asset.name}", sans-serif` } : undefined}
-                      >
-                        {asset.name}
-                      </div>
-                      <div className="text-[10px] text-ink-muted tabular-nums flex items-center gap-1.5">
-                        <span className="uppercase">{asset.type}</span>
-                        {asset.durationSec ? <span>{asset.durationSec.toFixed(1)}s</span> : null}
-                        {asset.bpm ? (
-                          <span className="text-accent-blue font-medium">{asset.bpm} BPM</span>
-                        ) : null}
+              {filteredAssets.map((asset) => {
+                const isAudio = asset.type === 'sfx' || asset.type === 'bgm';
+                const isPlayingThis = playingAudioId === asset.id;
+                return (
+                  <div
+                    key={asset.id}
+                    className="rounded-md bg-elevated border border-hairline px-2 py-1.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isAudio ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleAudioPreview(asset)}
+                          className="h-6 w-6 rounded bg-panel border border-hairline flex items-center justify-center text-ink-primary hover:bg-hover shrink-0"
+                          title="Preview sound"
+                        >
+                          {isPlayingThis ? (
+                            <Pause className="w-3 h-3" strokeWidth={1.5} />
+                          ) : (
+                            <Play className="w-3 h-3" strokeWidth={1.5} />
+                          )}
+                        </button>
+                      ) : (
+                        <div className="h-6 w-6 rounded bg-panel border border-hairline flex items-center justify-center text-ink-secondary shrink-0">
+                          {asset.type === 'font' ? (
+                            <Type className="w-3 h-3" strokeWidth={1.5} />
+                          ) : (
+                            <Volume2 className="w-3 h-3" strokeWidth={1.5} />
+                          )}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-ink-primary truncate">{asset.name}</div>
+                        <div className="text-[10px] text-ink-muted flex items-center gap-1.5 tabular-nums">
+                          <span className="uppercase">{asset.type}</span>
+                          {asset.bpm ? (
+                            <span className="text-accent-blue">{asset.bpm} BPM</span>
+                          ) : null}
+                          {asset.durationSec ? <span>{asset.durationSec.toFixed(1)}s</span> : null}
+                        </div>
                       </div>
                     </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    {(asset.type === 'bgm' || asset.type === 'sfx') && (
-                      <button
-                        type="button"
-                        onClick={() => toggleAudioPreview(asset)}
-                        className="p-1 rounded hover:bg-hover text-ink-secondary hover:text-ink-primary"
-                        title="Preview audio"
-                      >
-                        {playingAudioId === asset.id ? (
-                          <Pause className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        ) : (
-                          <Play className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        )}
-                      </button>
-                    )}
-                    {asset.type === 'bgm' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleRescanBpm(asset.id)}
-                        className="p-1 rounded hover:bg-hover text-ink-secondary hover:text-ink-primary"
-                        title="Scan BPM & Beat Grid"
-                      >
-                        <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
-                      </button>
-                    )}
-                    {(asset.type === 'bgm' || asset.type === 'font' || asset.type === 'lut') && (
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => applyVaultAssetToTimeline(asset)}
-                        className="px-1.5 py-0.5 rounded bg-hover text-[10px] text-ink-primary hover:bg-accent-blue hover:text-white transition-colors"
-                        title="Apply to current timeline"
+                        className="px-1.5 py-0.5 rounded bg-panel border border-hairline text-[10px] text-ink-primary hover:bg-hover"
+                        title="ใส่ลงไทม์ไลน์"
                       >
-                        Use
+                        {asset.type === 'sfx' ? '+ ใส่' : 'ใช้'}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteAsset(asset.id)}
-                      className="p-1 rounded hover:bg-hover text-ink-muted hover:text-accent-red"
-                      title="Delete asset"
-                    >
-                      <Trash2 className="w-3 h-3" strokeWidth={1.5} />
-                    </button>
+                      {!asset.id.startsWith('builtin-') ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteAsset(asset.id)}
+                          className="p-1 rounded hover:bg-hover text-ink-muted hover:text-accent-red"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ))}
-              {filteredAssets.length === 0 ? (
-                <div className="text-center py-6 text-[11px] text-ink-muted">
-                  <Film className="w-4 h-4 mx-auto mb-1 opacity-50" strokeWidth={1.5} />
-                  Upload your own BGM, SFX, Fonts, or .cube LUTs.
-                </div>
-              ) : null}
+                );
+              })}
             </div>
           </>
         ) : null}

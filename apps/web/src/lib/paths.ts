@@ -12,6 +12,8 @@ export function getStorageRoot(): string {
 
   if (process.env.STORAGE_ROOT) {
     cachedStorageRoot = path.resolve(process.env.STORAGE_ROOT);
+  } else if (process.env.VERCEL) {
+    cachedStorageRoot = '/tmp/88cut-storage';
   } else {
     const cwd = process.cwd();
     const candidateFromWeb = path.resolve(cwd, '..', '..', 'storage');

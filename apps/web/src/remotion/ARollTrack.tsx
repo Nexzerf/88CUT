@@ -1,14 +1,22 @@
 import React from 'react';
 import {
   AbsoluteFill,
-  OffthreadVideo,
+  Audio,
   Sequence,
+  Video,
   interpolate,
   spring,
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import type { ARollClip, FaceTrackKeyframe, HookIntro, TransitionIn } from '@/types/timeline';
+import type {
+  ARollClip,
+  BackgroundRemovalConfig,
+  FaceTrackKeyframe,
+  HookIntro,
+  TransitionIn,
+} from '@/types/timeline';
+import { BgRemovedVideo } from './BgRemovedVideo';
 
 function interpolateFaceCenterX(
   keyframes: FaceTrackKeyframe[] | undefined,
@@ -34,18 +42,25 @@ function interpolateFaceCenterX(
   return 50;
 }
 
-function getTransitionStyle(
+export function getTransitionStyle(
   transitionIn: TransitionIn | undefined,
   localFrame: number,
   fps: number,
-): { transform: string; opacity: number; filter: string; flashOpacity: number } {
+): {
+  transform: string;
+  opacity: number;
+  filter: string;
+  clipPath?: string;
+  flashOpacity: number;
+  glitchOffset: number;
+} {
   if (!transitionIn || transitionIn.type === 'cut' || transitionIn.durationFrames <= 0) {
-    return { transform: '', opacity: 1, filter: '', flashOpacity: 0 };
+    return { transform: '', opacity: 1, filter: '', flashOpacity: 0, glitchOffset: 0 };
   }
 
   const dur = Math.max(1, transitionIn.durationFrames);
   if (localFrame >= dur) {
-    return { transform: '', opacity: 1, filter: '', flashOpacity: 0 };
+    return { transform: '', opacity: 1, filter: '', flashOpacity: 0, glitchOffset: 0 };
   }
 
   const progress = Math.min(1, localFrame / dur);
@@ -57,50 +72,92 @@ function getTransitionStyle(
         opacity: interpolate(progress, [0, 1], [0, 1]),
         filter: '',
         flashOpacity: 0,
+        glitchOffset: 0,
       };
     case 'whip-pan': {
       const ease = spring({
         frame: localFrame,
         fps,
-        config: { damping: 18, stiffness: 220, mass: 0.6 },
+        config: { damping: 16, stiffness: 230, mass: 0.6 },
       });
-      const tx = interpolate(ease, [0, 1], [18, 0]);
-      const blur = interpolate(progress, [0, 0.5, 1], [10, 4, 0]);
+      const tx = interpolate(ease, [0, 1], [28, 0]);
+      const blur = interpolate(progress, [0, 0.5, 1], [12, 5, 0]);
       return {
-        transform: `translateX(${tx}%)`,
+        transform: `translateX(${tx.toFixed(2)}%)`,
         opacity: 1,
         filter: blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : '',
         flashOpacity: 0,
+        glitchOffset: 0,
       };
     }
     case 'zoom-blur': {
-      const scale = interpolate(progress, [0, 1], [1.22, 1.0]);
+      const scale = interpolate(progress, [0, 1], [1.26, 1.0]);
       const blur = interpolate(progress, [0, 1], [12, 0]);
       return {
         transform: `scale(${scale.toFixed(4)})`,
         opacity: interpolate(progress, [0, 0.35, 1], [0.4, 1, 1]),
         filter: blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : '',
         flashOpacity: 0,
+        glitchOffset: 0,
       };
     }
     case 'flash': {
-      const flashOpacity = interpolate(progress, [0, 0.25, 1], [0.85, 0.4, 0]);
+      const flashOpacity = interpolate(progress, [0, 0.25, 1], [0.88, 0.42, 0]);
       return {
         transform: '',
         opacity: 1,
         filter: '',
         flashOpacity,
+        glitchOffset: 0,
+      };
+    }
+    case 'slide-up': {
+      const ease = spring({
+        frame: localFrame,
+        fps,
+        config: { damping: 17, stiffness: 210, mass: 0.65 },
+      });
+      const ty = interpolate(ease, [0, 1], [36, 0]);
+      return {
+        transform: `translateY(${ty.toFixed(2)}%)`,
+        opacity: interpolate(progress, [0, 0.25, 1], [0.4, 1, 1]),
+        filter: '',
+        flashOpacity: 0,
+        glitchOffset: 0,
+      };
+    }
+    case 'glitch': {
+      const jitter = Math.sin(localFrame * 27.3) * (1 - progress) * 18;
+      const hue = Math.round((1 - progress) * 70);
+      return {
+        transform: `translateX(${jitter.toFixed(1)}px) scale(${(1 + (1 - progress) * 0.06).toFixed(3)})`,
+        opacity: 1,
+        filter: `contrast(1.25) saturate(1.4) hue-rotate(${hue}deg)`,
+        flashOpacity: 0,
+        glitchOffset: Math.abs(jitter),
+      };
+    }
+    case 'wipe-left': {
+      const reveal = interpolate(progress, [0, 1], [100, 0]);
+      return {
+        transform: '',
+        opacity: 1,
+        filter: '',
+        clipPath: `inset(0 ${reveal.toFixed(1)}% 0 0)`,
+        flashOpacity: 0,
+        glitchOffset: 0,
       };
     }
     default:
-      return { transform: '', opacity: 1, filter: '', flashOpacity: 0 };
+      return { transform: '', opacity: 1, filter: '', flashOpacity: 0, glitchOffset: 0 };
   }
 }
 
 const ARollClipItem: React.FC<{
   clip: ARollClip;
   previewLutFilter?: string;
-}> = ({ clip, previewLutFilter }) => {
+  bgRemoval?: BackgroundRemovalConfig;
+}> = ({ clip, previewLutFilter, bgRemoval }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -134,26 +191,55 @@ const ARollClipItem: React.FC<{
         opacity: tr.opacity,
         overflow: 'hidden',
         backgroundColor: '#000000',
+        clipPath: tr.clipPath,
       }}
     >
-      <OffthreadVideo
-        src={clip.src}
-        startFrom={startFrom}
-        endAt={endAt}
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          objectPosition: `${centerXPercent.toFixed(2)}% 50%`,
-          transform: combinedTransform,
-          transformOrigin: `${centerXPercent.toFixed(2)}% 45%`,
-          filter: combinedFilter,
-        }}
-      />
+      {bgRemoval?.enabled ? (
+        <>
+          <BgRemovedVideo
+            src={clip.src}
+            startFromSec={clip.sourceStartSec}
+            centerXPercent={centerXPercent}
+            zoomScale={zoomScale}
+            config={bgRemoval}
+            transform={tr.transform || undefined}
+            filter={combinedFilter}
+            muted
+          />
+          <Audio src={clip.src} startFrom={startFrom} endAt={endAt} />
+        </>
+      ) : (
+        <Video
+          src={clip.src}
+          startFrom={startFrom}
+          endAt={endAt}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            objectPosition: `${centerXPercent.toFixed(2)}% 50%`,
+            transform: combinedTransform,
+            transformOrigin: `${centerXPercent.toFixed(2)}% 45%`,
+            filter: combinedFilter,
+          }}
+        />
+      )}
+
+      {tr.glitchOffset > 1 ? (
+        <AbsoluteFill
+          style={{
+            background:
+              'repeating-linear-gradient(0deg, rgba(255,255,255,0.08) 0px, rgba(255,255,255,0.08) 2px, transparent 2px, transparent 8px)',
+            mixBlendMode: 'overlay',
+            pointerEvents: 'none',
+          }}
+        />
+      ) : null}
+
       {tr.flashOpacity > 0.01 ? (
         <AbsoluteFill
           style={{
-            backgroundColor: '#FFFFFF',
+            backgroundColor: '#FFE4CC',
             opacity: tr.flashOpacity,
             pointerEvents: 'none',
           }}
@@ -167,7 +253,8 @@ export const ARollTrack: React.FC<{
   clips: ARollClip[];
   hookIntro: HookIntro | null;
   previewLutFilter?: string;
-}> = ({ clips, hookIntro, previewLutFilter }) => {
+  bgRemoval?: BackgroundRemovalConfig;
+}> = ({ clips, hookIntro, previewLutFilter, bgRemoval }) => {
   const { fps } = useVideoConfig();
 
   const hookDurationFrames =
@@ -196,6 +283,7 @@ export const ARollTrack: React.FC<{
               transitionIn: { type: 'zoom-blur', durationFrames: 8 },
             }}
             previewLutFilter={previewLutFilter}
+            bgRemoval={bgRemoval}
           />
         </Sequence>
       ) : null}
@@ -207,7 +295,11 @@ export const ARollTrack: React.FC<{
           durationInFrames={Math.max(1, clip.durationInFrames)}
           name={`ARoll-${clip.id}`}
         >
-          <ARollClipItem clip={clip} previewLutFilter={previewLutFilter} />
+          <ARollClipItem
+            clip={clip}
+            previewLutFilter={previewLutFilter}
+            bgRemoval={bgRemoval}
+          />
         </Sequence>
       ))}
     </AbsoluteFill>

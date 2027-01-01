@@ -26,11 +26,59 @@ export const TransitionTypeSchema = z.enum([
   'zoom-blur',
   'flash',
   'cross-dissolve',
+  'slide-up',
+  'glitch',
+  'wipe-left',
 ]);
 export type TransitionType = z.infer<typeof TransitionTypeSchema>;
 
-export const BRollTransitionTypeSchema = z.enum(['cut', 'whip-pan', 'cross-dissolve']);
-export type BRollTransitionType = z.infer<typeof BRollTransitionTypeSchema>;
+export const BRollTransitionTypeSchema = TransitionTypeSchema;
+export type BRollTransitionType = TransitionType;
+
+export const BackgroundRemovalModeSchema = z.enum([
+  'blur',
+  'gradient-camt',
+  'gradient-studio',
+  'solid',
+  'green-screen',
+  'custom-image',
+]);
+export type BackgroundRemovalMode = z.infer<typeof BackgroundRemovalModeSchema>;
+
+export const BackgroundRemovalConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  mode: BackgroundRemovalModeSchema.default('gradient-camt'),
+  blurAmount: z.number().min(2).max(36).default(14),
+  solidColor: z.string().default('#141418'),
+  customBgUrl: z.string().nullable().default(null),
+  edgeSoftness: z.number().min(0).max(8).default(2),
+});
+export type BackgroundRemovalConfig = z.infer<typeof BackgroundRemovalConfigSchema>;
+
+export const StickerAnimationSchema = z.enum([
+  'pop-bounce',
+  'wiggle',
+  'float',
+  'spin-in',
+  'stamp',
+]);
+export type StickerAnimation = z.infer<typeof StickerAnimationSchema>;
+
+export const StickerEventSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['emoji', 'badge']).default('emoji'),
+  content: z.string().min(1),
+  sublabel: z.string().optional(),
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().positive(),
+  xPercent: z.number().min(8).max(92).default(80),
+  yPercent: z.number().min(10).max(88).default(26),
+  scale: z.number().min(0.4).max(2.5).default(1.0),
+  rotation: z.number().min(-45).max(45).default(0),
+  animation: StickerAnimationSchema.default('pop-bounce'),
+  color: z.string().optional(),
+});
+export type StickerEvent = z.infer<typeof StickerEventSchema>;
 
 export const CaptionPresetSchema = z.enum([
   'camt-brand',
@@ -232,6 +280,7 @@ export const TimelineJSONSchema = z.object({
     vocalPolish: z.boolean().default(true),
     fontBaseUrl: z.string().optional(),
     captionStyle: StyleBlueprintSchema.shape.captionStyle.optional(),
+    bgRemoval: BackgroundRemovalConfigSchema.optional(),
   }),
   hookIntro: HookIntroSchema.nullable().default(null),
   outroCard: OutroCardSchema.nullable().optional().default(null),
@@ -239,6 +288,7 @@ export const TimelineJSONSchema = z.object({
   bRollOverlays: z.array(BRollOverlaySchema).default([]),
   captions: z.array(CaptionSegmentSchema).default([]),
   popTexts: z.array(PopTextSchema).default([]),
+  stickers: z.array(StickerEventSchema).optional().default([]),
   sfxEvents: z.array(SfxEventSchema).default([]),
   bgmTrack: BgmTrackSchema.nullable().default(null),
 });
@@ -247,7 +297,8 @@ export type TimelineJSON = z.infer<typeof TimelineJSONSchema>;
 export const ProjectMediaItemSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  filePath: z.string().min(1), // Relative to storage/
+  filePath: z.string().min(1), // Relative to storage/ or idb://<id>
+  mediaUrl: z.string().optional(), // Browser blob: URL or /api/media/... URL
   role: z.enum(['a-roll', 'b-roll', 'unclassified']).default('unclassified'),
   durationSec: z.number().nonnegative().default(0),
   width: z.number().int().nonnegative().default(1920),
@@ -366,6 +417,14 @@ export function createEmptyTimeline(
       lutPath: null,
       lutIntensity: 0.75,
       vocalPolish: true,
+      bgRemoval: {
+        enabled: false,
+        mode: 'gradient-camt',
+        blurAmount: 14,
+        solidColor: '#141418',
+        customBgUrl: null,
+        edgeSoftness: 2,
+      },
     },
     hookIntro: null,
     outroCard: null,
@@ -373,6 +432,7 @@ export function createEmptyTimeline(
     bRollOverlays: [],
     captions: [],
     popTexts: [],
+    stickers: [],
     sfxEvents: [],
     bgmTrack: null,
   };

@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@google/genai": "^0.12.0",
+    "@mediapipe/tasks-vision": "^1.5.0",
     "@remotion/bundler": "^4.0.285",
     "@remotion/media-utils": "^4.0.285",
     "@remotion/player": "^4.0.285",

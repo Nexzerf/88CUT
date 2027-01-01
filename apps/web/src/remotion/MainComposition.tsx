@@ -7,6 +7,7 @@ import { BRollTrack } from './BRollTrack';
 import { BundledFonts } from './BundledFonts';
 import { OutroCardLayer } from './OutroCardLayer';
 import { PopTextLayer } from './PopTextLayer';
+import { StickerLayer } from './StickerLayer';
 import { ThaiCaptionLayer } from './ThaiCaptionLayer';
 
 export type MainCompositionProps = {
@@ -123,6 +124,7 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
             clips={timeline.aRollClips}
             hookIntro={timeline.hookIntro}
             previewLutFilter={previewLutFilter}
+            bgRemoval={timeline.meta.bgRemoval}
           />
           <BRollTrack
             overlays={timeline.bRollOverlays}
@@ -137,6 +139,15 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
           />
           <PopTextLayer
             popTexts={timeline.popTexts}
+            hookOffsetFrames={hookOffsetFrames}
+            fontFamily={
+              timeline.meta.captionStyle?.headlineFontFamily ||
+              timeline.meta.captionStyle?.fontFamily ||
+              'CMU'
+            }
+          />
+          <StickerLayer
+            stickers={timeline.stickers ?? []}
             hookOffsetFrames={hookOffsetFrames}
             fontFamily={
               timeline.meta.captionStyle?.headlineFontFamily ||
