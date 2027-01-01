@@ -1,0 +1,127 @@
+name: Build Windows Desktop (.exe)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout 88CUT
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install FFmpeg (for bundling ffmpeg.exe & ffprobe.exe)
+        shell: pwsh
+        run: |
+          choco install ffmpeg --no-progress -y
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          ffmpeg -version | Select-Object -First 2
+
+      - name: Install Web Studio dependencies (Windows native addons)
+        shell: pwsh
+        run: |
+          npm --prefix apps/web install
+          node -e "const Database = require('./apps/web/node_modules/better-sqlite3'); const db = new Database(':memory:'); console.log('Windows better-sqlite3 OK:', db.prepare('SELECT 1+1 AS v').get()); db.close();"
+
+      - name: Typecheck & Build Next.js Standalone
+        shell: pwsh
+        run: |
+          npm --prefix apps/web run typecheck
+          npm --prefix apps/web run build
+
+      - name: Build Standalone Offline AI Worker (88cut-ai-worker.exe)
+        working-directory: services/ai-worker
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-core.txt pyinstaller
+          pyinstaller --noconfirm --onedir --name 88cut-ai-worker `
+            --paths . `
+            --collect-data pythainlp `
+            --collect-data librosa `
+            --collect-submodules app `
+            --hidden-import uvicorn.logging `
+            --hidden-import uvicorn.loops `
+            --hidden-import uvicorn.loops.auto `
+            --hidden-import uvicorn.protocols `
+            --hidden-import uvicorn.protocols.http `
+            --hidden-import uvicorn.protocols.http.auto `
+            --hidden-import uvicorn.protocols.websockets `
+            --hidden-import uvicorn.protocols.websockets.auto `
+            --hidden-import uvicorn.lifespan `
+            --hidden-import uvicorn.lifespan.on `
+            run_worker.py
+          Test-Path dist/88cut-ai-worker/88cut-ai-worker.exe
+
+      - name: Stage Desktop Resources (Web + Remotion + Worker + Node + FFmpeg)
+        shell: pwsh
+        run: |
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          node scripts/prepare-desktop.mjs
+          Get-ChildItem apps/desktop/resources/runtime
+
+      - name: Install Electron Desktop dependencies & Build .exe
+        shell: pwsh
+        run: |
+          npm --prefix apps/desktop install
+          npm --prefix apps/desktop run dist:win
+          Get-ChildItem apps/desktop/dist/*.exe
+
+      - name: Upload Windows .exe Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: 88CUT-Windows-x64-exe
+          path: |
+            apps/desktop/dist/88CUT-Setup-*.exe
+            apps/desktop/dist/88CUT-Portable-*.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with Direct .exe Downloads
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v1.0.0"
+          $setup = (Get-ChildItem apps/desktop/dist/88CUT-Setup-*.exe | Select-Object -First 1).FullName
+          $portable = (Get-ChildItem apps/desktop/dist/88CUT-Portable-*.exe | Select-Object -First 1).FullName
+          $notes = @"
+          ## 88CUT Windows Desktop App (x64)
+
+          - **88CUT-Setup-1.0.0.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
+          - **88CUT-Portable-1.0.0.exe**: Zero-install portable executable (double-click to run)
+
+          ### What's Bundled
+          - Native Electron Desktop Studio UI + System Tray (keeps Watch Folder running in background)
+          - Standalone Next.js 15 Studio Server + Remotion Video Engine + SQLite
+          - Standalone Offline AI Worker (`88cut-ai-worker.exe` with `pythainlp` + `librosa`)
+          - Bundled `node.exe`, `ffmpeg.exe`, and `ffprobe.exe`
+
+          ### Local Data & Watch Folder
+          Your projects, renders, Asset Vault, and Watch Folder Inbox are stored in:
+          `%USERPROFILE%\Documents\88CUT\inbox\88cut-viral-clean\`
+          "@
+
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $setup $portable --clobber
+          } else {
+            gh release create $tag $setup $portable --title "88CUT v1.0.0 (Windows .exe)" --notes $notes
+          }

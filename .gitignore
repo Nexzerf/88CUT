@@ -1,0 +1,59 @@
+# Dependencies
+node_modules/
+apps/web/node_modules/
+apps/desktop/node_modules/
+services/ai-worker/.venv/
+services/ai-worker/__pycache__/
+services/ai-worker/build/
+services/ai-worker/dist/
+services/ai-worker/*.spec
+**/__pycache__/
+*.pyc
+
+# Build outputs
+apps/web/.next/
+apps/web/out/
+apps/web/dist/
+apps/desktop/dist/
+apps/desktop/resources/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.local
+apps/web/.env
+apps/web/.env.local
+
+# Local storage & user media (keep directory structure via .gitkeep)
+storage/db/*.sqlite
+storage/db/*.sqlite-wal
+storage/db/*.sqlite-shm
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/proxies/*
+!storage/proxies/.gitkeep
+storage/renders/*
+!storage/renders/.gitkeep
+storage/assets/sfx/*
+!storage/assets/sfx/.gitkeep
+storage/assets/bgm/*
+!storage/assets/bgm/.gitkeep
+storage/assets/fonts/*
+!storage/assets/fonts/.gitkeep
+storage/assets/luts/*
+!storage/assets/luts/.gitkeep
+storage/inbox/*
+!storage/inbox/_default
+!storage/inbox/_done
+!storage/inbox/_failed
+storage/inbox/_default/*
+!storage/inbox/_default/.gitkeep
+storage/inbox/_done/*
+!storage/inbox/_done/.gitkeep
+storage/inbox/_failed/*
+!storage/inbox/_failed/.gitkeep
+storage/models/
+
+# OS files
+.DS_Store
+Thumbs.db

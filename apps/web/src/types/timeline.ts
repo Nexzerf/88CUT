@@ -1,0 +1,361 @@
+import { z } from 'zod';
+
+export const AspectRatioSchema = z.enum(['9:16', '16:9']);
+export type AspectRatio = z.infer<typeof AspectRatioSchema>;
+
+export const AssetTypeSchema = z.enum(['sfx', 'bgm', 'font', 'lut']);
+export type AssetType = z.infer<typeof AssetTypeSchema>;
+
+export const AssetItemSchema = z.object({
+  id: z.string().min(1),
+  type: AssetTypeSchema,
+  name: z.string().min(1),
+  filePath: z.string().min(1), // Relative path inside storage/, e.g. assets/bgm/track.mp3
+  durationSec: z.number().nonnegative().optional(),
+  bpm: z.number().positive().optional(),
+  beatTimesSec: z.array(z.number().nonnegative()).optional(),
+  tags: z.array(z.string()).default([]),
+  mood: z.string().optional(),
+  createdAt: z.string().optional(),
+});
+export type AssetItem = z.infer<typeof AssetItemSchema>;
+
+export const TransitionTypeSchema = z.enum([
+  'cut',
+  'whip-pan',
+  'zoom-blur',
+  'flash',
+  'cross-dissolve',
+]);
+export type TransitionType = z.infer<typeof TransitionTypeSchema>;
+
+export const BRollTransitionTypeSchema = z.enum(['cut', 'whip-pan', 'cross-dissolve']);
+export type BRollTransitionType = z.infer<typeof BRollTransitionTypeSchema>;
+
+export const CaptionPresetSchema = z.enum([
+  'pop-highlight',
+  'minimal-box',
+  'bold-stroke',
+  'kinetic-word',
+]);
+export type CaptionPreset = z.infer<typeof CaptionPresetSchema>;
+
+export const StyleBlueprintSchema = z.object({
+  id: z.string().min(1),
+  slug: z
+    .string()
+    .min(1)
+    .regex(/^[a-z0-9-]+$/, 'Slug must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(1),
+  description: z.string().default(''),
+  aspectRatio: AspectRatioSchema.default('9:16'),
+  pacing: z.object({
+    removeSilenceThresholdDb: z.number().min(-60).max(-10).default(-35),
+    minSilenceDurationSec: z.number().min(0.1).max(3).default(0.35),
+    jumpCutTightness: z.enum(['tight', 'natural', 'relaxed']).default('tight'),
+    snapToBeat: z.boolean().default(true),
+    autoDropRetakes: z.boolean().default(true),
+  }),
+  cameraMotion: z.object({
+    punchInZoomScale: z.number().min(1.0).max(1.35).default(1.12),
+    punchInFrequency: z.enum(['low', 'medium', 'high']).default('medium'),
+    enableFaceReframe: z.boolean().default(true),
+  }),
+  captionStyle: z.object({
+    preset: CaptionPresetSchema.default('pop-highlight'),
+    fontFamily: z.string().default('IBM Plex Sans Thai'),
+    fontSize: z.number().min(20).max(120).default(56),
+    primaryColor: z.string().default('#FFFFFF'),
+    highlightColor: z.string().default('#FFD60A'),
+    strokeColor: z.string().default('#000000'),
+    positionYPercent: z.number().min(10).max(92).default(74),
+    maxWordsPerLine: z.number().int().min(2).max(10).default(5),
+  }),
+  brollRules: z.object({
+    enabled: z.boolean().default(true),
+    minMatchScore: z.number().min(0).max(1).default(0.24),
+    overlayDurationSec: z.tuple([z.number().min(0.5), z.number().max(15)]).default([2.0, 4.0]),
+    brollTransition: BRollTransitionTypeSchema.default('cross-dissolve'),
+  }),
+  transitionRules: z.object({
+    preferredTypes: z.array(TransitionTypeSchema).min(1).default(['cut', 'whip-pan', 'zoom-blur']),
+    useSfxOnTransition: z.boolean().default(true),
+  }),
+  audioRules: z.object({
+    bgmVolumeDb: z.number().min(-40).max(0).default(-18),
+    duckedBgmVolumeDb: z.number().min(-50).max(-6).default(-28),
+    sfxVolumeDb: z.number().min(-30).max(6).default(-8),
+    vocalPolishEnabled: z.boolean().default(true),
+  }),
+  colorStyle: z.object({
+    lutAssetId: z.string().nullable().default(null),
+    lutIntensity: z.number().min(0).max(1).default(0.75),
+  }),
+});
+export type StyleBlueprint = z.infer<typeof StyleBlueprintSchema>;
+
+export const FaceTrackKeyframeSchema = z.object({
+  frame: z.number().int().nonnegative(),
+  centerXPercent: z.number().min(0).max(100),
+});
+export type FaceTrackKeyframe = z.infer<typeof FaceTrackKeyframeSchema>;
+
+export const TransitionInSchema = z.object({
+  type: TransitionTypeSchema,
+  durationFrames: z.number().int().min(0).max(45),
+});
+export type TransitionIn = z.infer<typeof TransitionInSchema>;
+
+export const ARollClipSchema = z.object({
+  id: z.string().min(1),
+  src: z.string().min(1),
+  sourceStartSec: z.number().nonnegative(),
+  sourceEndSec: z.number().positive(),
+  timelineStartFrame: z.number().int().nonnegative(),
+  durationInFrames: z.number().int().positive(),
+  zoomKeyframe: z
+    .object({
+      fromScale: z.number().min(1.0).max(1.6),
+      toScale: z.number().min(1.0).max(1.6),
+    })
+    .optional(),
+  faceTrackKeyframes: z.array(FaceTrackKeyframeSchema).optional(),
+  transitionIn: TransitionInSchema.optional(),
+});
+export type ARollClip = z.infer<typeof ARollClipSchema>;
+
+export const BRollOverlaySchema = z.object({
+  id: z.string().min(1),
+  src: z.string().min(1),
+  sourceStartSec: z.number().nonnegative(),
+  sourceEndSec: z.number().positive(),
+  timelineStartFrame: z.number().int().nonnegative(),
+  durationInFrames: z.number().int().positive(),
+  matchReason: z.string().default(''),
+  matchScore: z.number().min(0).max(1).default(0.5),
+  transitionIn: TransitionInSchema.optional(),
+});
+export type BRollOverlay = z.infer<typeof BRollOverlaySchema>;
+
+export const CaptionWordSchema = z.object({
+  word: z.string(),
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().nonnegative(),
+  isHighlight: z.boolean().default(false),
+  isFiller: z.boolean().default(false),
+});
+export type CaptionWord = z.infer<typeof CaptionWordSchema>;
+
+export const CaptionSegmentSchema = z.object({
+  id: z.string().min(1),
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().nonnegative(),
+  text: z.string(),
+  isRetake: z.boolean().optional(),
+  words: z.array(CaptionWordSchema),
+});
+export type CaptionSegment = z.infer<typeof CaptionSegmentSchema>;
+
+export const PopTextSchema = z.object({
+  id: z.string().min(1),
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().nonnegative(),
+  text: z.string().min(1),
+  animation: z.enum(['spring-pop', 'slide-up', 'stamp']).default('spring-pop'),
+  xPercent: z.number().min(5).max(95).default(50),
+  yPercent: z.number().min(10).max(90).default(28),
+});
+export type PopText = z.infer<typeof PopTextSchema>;
+
+export const SfxEventSchema = z.object({
+  id: z.string().min(1),
+  assetId: z.string().min(1),
+  src: z.string().min(1),
+  startFrame: z.number().int().nonnegative(),
+  volume: z.number().min(0).max(2).default(0.6),
+});
+export type SfxEvent = z.infer<typeof SfxEventSchema>;
+
+export const BgmTrackSchema = z.object({
+  assetId: z.string().min(1),
+  src: z.string().min(1),
+  volume: z.number().min(0).max(1.5).default(0.16),
+  duckedVolume: z.number().min(0).max(1).optional(),
+  bpm: z.number().positive().optional(),
+  beatFrames: z.array(z.number().int().nonnegative()).default([]),
+  duckingWindows: z
+    .array(
+      z.object({
+        startFrame: z.number().int().nonnegative(),
+        endFrame: z.number().int().nonnegative(),
+      }),
+    )
+    .default([]),
+});
+export type BgmTrack = z.infer<typeof BgmTrackSchema>;
+
+export const HookIntroSchema = z.object({
+  enabled: z.boolean(),
+  sourceClipId: z.string().min(1),
+  sourceClipSrc: z.string().optional(),
+  sourceStartSec: z.number().nonnegative(),
+  sourceEndSec: z.number().positive(),
+  hookText: z.string().default(''),
+  sfxAssetId: z.string().optional(),
+});
+export type HookIntro = z.infer<typeof HookIntroSchema>;
+
+export const TimelineJSONSchema = z.object({
+  meta: z.object({
+    fps: z.number().int().positive().default(30),
+    width: z.number().int().positive().default(1080),
+    height: z.number().int().positive().default(1920),
+    durationInFrames: z.number().int().positive().default(30),
+    styleId: z.string().default('style-88cut-viral-clean'),
+    lutPath: z.string().nullable().optional(),
+    lutIntensity: z.number().min(0).max(1).optional(),
+    vocalPolish: z.boolean().default(true),
+    captionStyle: StyleBlueprintSchema.shape.captionStyle.optional(),
+  }),
+  hookIntro: HookIntroSchema.nullable().default(null),
+  aRollClips: z.array(ARollClipSchema).default([]),
+  bRollOverlays: z.array(BRollOverlaySchema).default([]),
+  captions: z.array(CaptionSegmentSchema).default([]),
+  popTexts: z.array(PopTextSchema).default([]),
+  sfxEvents: z.array(SfxEventSchema).default([]),
+  bgmTrack: BgmTrackSchema.nullable().default(null),
+});
+export type TimelineJSON = z.infer<typeof TimelineJSONSchema>;
+
+export const ProjectMediaItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  filePath: z.string().min(1), // Relative to storage/
+  role: z.enum(['a-roll', 'b-roll', 'unclassified']).default('unclassified'),
+  durationSec: z.number().nonnegative().default(0),
+  width: z.number().int().nonnegative().default(1920),
+  height: z.number().int().nonnegative().default(1080),
+  fps: z.number().positive().default(30),
+  hasAudio: z.boolean().default(true),
+  speechRatio: z.number().min(0).max(1).optional(),
+  faceRatio: z.number().min(0).max(1).optional(),
+  sizeBytes: z.number().int().nonnegative().default(0),
+});
+export type ProjectMediaItem = z.infer<typeof ProjectMediaItemSchema>;
+
+export const ProjectStatusSchema = z.enum([
+  'draft',
+  'analyzing',
+  'ready',
+  'awaiting_review',
+  'rendering',
+  'completed',
+  'failed',
+]);
+export type ProjectStatus = z.infer<typeof ProjectStatusSchema>;
+
+export const ProjectRecordSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  styleId: z.string(),
+  aspectRatio: AspectRatioSchema,
+  media: z.array(ProjectMediaItemSchema),
+  timeline: TimelineJSONSchema.nullable(),
+  status: ProjectStatusSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProjectRecord = z.infer<typeof ProjectRecordSchema>;
+
+export const AutomationModeSchema = z.enum(['full_auto', 'draft_only']);
+export type AutomationMode = z.infer<typeof AutomationModeSchema>;
+
+export const BatchJobStatusSchema = z.enum([
+  'queued',
+  'processing',
+  'awaiting_review',
+  'rendering',
+  'uploading',
+  'completed',
+  'failed',
+  'cancelled',
+]);
+export type BatchJobStatus = z.infer<typeof BatchJobStatusSchema>;
+
+export const BatchJobRecordSchema = z.object({
+  id: z.string(),
+  projectId: z.string().nullable(),
+  styleId: z.string(),
+  sourcePath: z.string(),
+  automationMode: AutomationModeSchema,
+  status: BatchJobStatusSchema,
+  stage: z.string(),
+  progress: z.number().min(0).max(100),
+  retryCount: z.number().int().nonnegative(),
+  maxRetries: z.number().int().positive(),
+  errorMessage: z.string().nullable(),
+  outputMp4Path: z.string().nullable(),
+  outputSrtPath: z.string().nullable(),
+  driveUrl: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type BatchJobRecord = z.infer<typeof BatchJobRecordSchema>;
+
+export const AsrEngineSchema = z.enum([
+  'thonburian-whisper',
+  'faster-whisper',
+  'sherpa-onnx-zipformer',
+]);
+export type AsrEngine = z.infer<typeof AsrEngineSchema>;
+
+export const AiProviderModeSchema = z.enum(['offline', 'hybrid-free']);
+export type AiProviderMode = z.infer<typeof AiProviderModeSchema>;
+
+export const AppSettingsSchema = z.object({
+  asrEngine: AsrEngineSchema.default('thonburian-whisper'),
+  aiProviderMode: AiProviderModeSchema.default('hybrid-free'),
+  geminiApiKey: z.string().default(''),
+  geminiModel: z.string().default('gemini-2.5-flash'),
+  ollamaBaseUrl: z.string().default('http://127.0.0.1:11434'),
+  ollamaModel: z.string().default('qwen2.5:7b'),
+  driveAutoUpload: z.boolean().default(false),
+  googleClientId: z.string().default(''),
+  googleClientSecret: z.string().default(''),
+  googleRefreshToken: z.string().default(''),
+  googleDriveFolderId: z.string().default(''),
+  watchFolderEnabled: z.boolean().default(true),
+  queuePaused: z.boolean().default(false),
+  automationMode: AutomationModeSchema.default('draft_only'),
+  webhookUrl: z.string().default(''),
+  thaiFillers: z
+    .array(z.string())
+    .default(['เอ่อ', 'อ่า', 'อืม', 'แบบว่า', 'คือแบบ', 'เอ้อ', 'อื้อ']),
+});
+export type AppSettings = z.infer<typeof AppSettingsSchema>;
+
+export function createEmptyTimeline(
+  aspectRatio: AspectRatio = '9:16',
+  styleId = 'style-88cut-viral-clean',
+): TimelineJSON {
+  const isVertical = aspectRatio === '9:16';
+  return {
+    meta: {
+      fps: 30,
+      width: isVertical ? 1080 : 1920,
+      height: isVertical ? 1920 : 1080,
+      durationInFrames: 150,
+      styleId,
+      lutPath: null,
+      lutIntensity: 0.75,
+      vocalPolish: true,
+    },
+    hookIntro: null,
+    aRollClips: [],
+    bRollOverlays: [],
+    captions: [],
+    popTexts: [],
+    sfxEvents: [],
+    bgmTrack: null,
+  };
+}

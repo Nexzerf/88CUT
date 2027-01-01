@@ -1,0 +1,64 @@
+{
+  "name": "@88cut/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "88CUT — Desktop Application Shell (Windows .exe)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^34.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.nexzerf.88cut",
+    "productName": "88CUT",
+    "copyright": "Copyright © 88CUT",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash.html",
+      "build/icon.png",
+      "build/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "app-runtime",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": true,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "88CUT Studio",
+      "artifactName": "88CUT-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "88CUT-Portable-${version}.${ext}"
+    }
+  }
+}
