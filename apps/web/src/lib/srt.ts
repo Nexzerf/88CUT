@@ -1,14 +1,12 @@
 import type { TimelineJSON } from '@/types/timeline';
+import { joinThaiWords } from './thai-text';
+import { getHookFrames } from './timeline-math';
 
 function formatSrtTime(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds);
-  const hours = Math.floor(safe / 3600);
-  const minutes = Math.floor((safe % 3600) / 60);
-  const seconds = Math.floor(safe % 60);
-  const millis = Math.round((safe - Math.floor(safe)) * 1000);
-  const pad2 = (n: number) => String(n).padStart(2, '0');
-  const pad3 = (n: number) => String(Math.min(999, n)).padStart(3, '0');
-  return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)},${pad3(millis)}`;
+  // Round once, in milliseconds, so 1.9996 s becomes 2,000 and never 1,1000.
+  const ms = Math.max(0, Math.round(totalSeconds * 1000));
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${pad(Math.floor(ms / 3_600_000))}:${pad(Math.floor(ms / 60_000) % 60)}:${pad(Math.floor(ms / 1000) % 60)},${pad(ms % 1000, 3)}`;
 }
 
 /**
@@ -16,10 +14,7 @@ function formatSrtTime(totalSeconds: number): string {
  */
 export function generateSrtFromTimeline(timeline: TimelineJSON): string {
   const fps = timeline.meta.fps || 30;
-  const hookOffsetSec =
-    timeline.hookIntro && timeline.hookIntro.enabled
-      ? Math.max(0.5, timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec)
-      : 0;
+  const hookOffsetSec = getHookFrames(timeline.hookIntro, fps) / fps;
 
   const lines: string[] = [];
   let index = 1;
@@ -38,11 +33,7 @@ export function generateSrtFromTimeline(timeline: TimelineJSON): string {
     if (seg.isRetake) continue;
     const text =
       seg.words.length > 0
-        ? seg.words
-            .filter((w) => !w.isFiller)
-            .map((w) => w.word)
-            .join(' ')
-            .trim()
+        ? joinThaiWords(seg.words.filter((w) => !w.isFiller).map((w) => w.word))
         : seg.text.trim();
     if (!text) continue;
 

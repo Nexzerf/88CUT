@@ -10,6 +10,7 @@ import type {
   StyleBlueprint,
   TimelineJSON,
 } from '@/types/timeline';
+import { getTimelineSpan } from '@/lib/timeline-math';
 import {
   saveStoredCustomAssets,
   saveStoredProjects,
@@ -40,26 +41,58 @@ export interface SelectedTimelineItem {
   id: string;
 }
 
-export interface PipelineProgressState {
-  running: boolean;
-  stage: string;
+export type JobStep = 'analyze' | 'model' | 'transcribe' | 'compose' | 'render';
+
+/** One run of the editor, from dropping clips to the finished file. */
+export interface JobState {
+  status: 'idle' | 'running' | 'failed';
+  steps: JobStep[];
+  step: JobStep;
+  label: string;
+  detail: string;
+  /** Overall progress, 0-100. Never goes backwards within a job. */
   progress: number;
-  detail?: string;
-  error?: string | null;
+  error: string | null;
 }
 
-export interface LastRenderOutput {
-  mp4Url: string;
-  srtUrl: string;
-  driveUrl: string | null;
+export interface RenderResult {
+  projectId: string;
+  /** The exact timeline this file was made from, to know when it is out of date. */
+  timeline: TimelineJSON;
+  url: string;
+  blob: Blob;
   fileName: string;
-  videoBlob?: Blob;
-  mimeType?: string;
+  srtUrl: string;
+  srtFileName: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  durationSec: number;
 }
 
-export type MobileStudioTab = 'clips' | 'timeline' | 'director' | 'stickers' | 'audio';
+export interface Notice {
+  id: number;
+  kind: 'info' | 'error' | 'success';
+  text: string;
+}
+
+export type LeftTab = 'media' | 'styles' | 'vault';
+export type RightTab = 'captions' | 'director' | 'stickers' | 'audio';
+export type MobileStudioTab = 'clips' | 'captions' | 'edit' | 'timeline';
+
+const IDLE_JOB: JobState = {
+  status: 'idle',
+  steps: [],
+  step: 'analyze',
+  label: '',
+  detail: '',
+  progress: 0,
+  error: null,
+};
 
 interface StudioStore {
+  booted: boolean;
+
   // Core domain state
   projects: ProjectRecord[];
   activeProjectId: string | null;
@@ -78,23 +111,26 @@ interface StudioStore {
   isPlaying: boolean;
   playbackRate: number;
   showSafeZone: boolean;
-  previewLut: boolean;
   theme: 'dark' | 'light';
   timelineZoom: number; // pixels per second
 
   // Workspace panels & drawers
-  leftTab: 'media' | 'styles' | 'vault';
+  leftTab: LeftTab;
   leftCollapsed: boolean;
-  rightTab: 'captions' | 'director' | 'stickers' | 'sfx';
+  rightTab: RightTab;
   mobileTab: MobileStudioTab;
   queueDrawerOpen: boolean;
   settingsOpen: boolean;
   selectedItem: SelectedTimelineItem | null;
 
   // Active operation states
-  autoEditStatus: PipelineProgressState;
-  renderStatus: PipelineProgressState;
-  lastRenderOutput: LastRenderOutput | null;
+  job: JobState;
+  result: RenderResult | null;
+  resultOpen: boolean;
+  importing: number;
+  notice: Notice | null;
+  /** Render straight after the cut, so dropping clips ends in a finished file. */
+  autoRender: boolean;
 
   // Setters & Actions
   setInitialData: (payload: {
@@ -106,6 +142,8 @@ interface StudioStore {
   setProjects: (projects: ProjectRecord[]) => void;
   setActiveProjectId: (id: string | null) => void;
   upsertProject: (project: ProjectRecord, resetHistory?: boolean) => void;
+  /** Changes a project as it is now, so slow work never overwrites newer edits. */
+  patchProject: (id: string, patch: (p: ProjectRecord) => Partial<ProjectRecord>) => void;
   deleteProject: (id: string) => void;
   setStyles: (styles: StyleWithMeta[]) => void;
   setAssets: (assets: VaultAssetWithUrl[]) => void;
@@ -114,7 +152,7 @@ interface StudioStore {
   setScriptDraft: (text: string) => void;
 
   // Timeline mutation with Undo/Redo + auto-persist hook
-  mutateTimeline: (updater: (tl: TimelineJSON) => TimelineJSON) => void;
+  mutateTimeline: (updater: (tl: TimelineJSON) => TimelineJSON, mergeKey?: string) => void;
   undo: () => void;
   redo: () => void;
 
@@ -123,31 +161,81 @@ interface StudioStore {
   setIsPlaying: (playing: boolean) => void;
   setPlaybackRate: (rate: number) => void;
   setShowSafeZone: (v: boolean) => void;
-  setPreviewLut: (v: boolean) => void;
   toggleTheme: () => void;
   setTimelineZoom: (z: number) => void;
-  setLeftTab: (tab: 'media' | 'styles' | 'vault') => void;
+  setLeftTab: (tab: LeftTab) => void;
   setLeftCollapsed: (v: boolean) => void;
-  setRightTab: (tab: 'captions' | 'director' | 'stickers' | 'sfx') => void;
+  setRightTab: (tab: RightTab) => void;
   setMobileTab: (tab: MobileStudioTab) => void;
   setQueueDrawerOpen: (v: boolean) => void;
   setSettingsOpen: (v: boolean) => void;
   setSelectedItem: (item: SelectedTimelineItem | null) => void;
-  setAutoEditStatus: (status: PipelineProgressState) => void;
-  setRenderStatus: (status: PipelineProgressState) => void;
-  setLastRenderOutput: (out: LastRenderOutput | null) => void;
+  setJob: (patch: Partial<JobState>) => void;
+  clearJob: () => void;
+  setResult: (result: RenderResult | null) => void;
+  setResultOpen: (open: boolean) => void;
+  setImporting: (remaining: number) => void;
+  notify: (kind: Notice['kind'], text: string) => void;
+  dismissNotice: () => void;
+  setAutoRender: (v: boolean) => void;
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingProjects: ProjectRecord[] | null = null;
 
-function schedulePersistProjects(projects: ProjectRecord[]) {
+function flushPersist() {
   if (persistTimer) clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
-    saveStoredProjects(projects);
-  }, 250);
+  persistTimer = null;
+  if (pendingProjects) saveStoredProjects(pendingProjects);
+  pendingProjects = null;
 }
 
+function schedulePersistProjects(projects: ProjectRecord[]) {
+  pendingProjects = projects;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(flushPersist, 300);
+}
+
+if (typeof window !== 'undefined') {
+  // Phones kill background tabs without warning, so save as soon as the page is hidden.
+  window.addEventListener('pagehide', flushPersist);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPersist();
+  });
+}
+
+function readPref(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function savePref(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Private mode: the choice simply lasts for this visit.
+  }
+}
+
+/** Style and ratio belong to the timeline, so undo brings them back too. */
+function withTimeline(project: ProjectRecord, timeline: TimelineJSON): ProjectRecord {
+  return {
+    ...project,
+    timeline,
+    styleId: timeline.meta.styleId,
+    aspectRatio: timeline.meta.height > timeline.meta.width ? '9:16' : '16:9',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/** A slider drag or a burst of typing becomes one undo step. */
+let lastEdit = { key: '', at: 0 };
+
 export const useStudioStore = create<StudioStore>((set, get) => ({
+  booted: false,
   projects: [],
   activeProjectId: null,
   styles: [],
@@ -169,24 +257,29 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   isPlaying: false,
   playbackRate: 1,
   showSafeZone: false,
-  previewLut: true,
   theme: 'dark',
   timelineZoom: 48,
 
   leftTab: 'media',
   leftCollapsed: false,
-  rightTab: 'director',
+  rightTab: 'captions',
   mobileTab: 'clips',
   queueDrawerOpen: false,
   settingsOpen: false,
   selectedItem: null,
 
-  autoEditStatus: { running: false, stage: '', progress: 0, error: null },
-  renderStatus: { running: false, stage: '', progress: 0, error: null },
-  lastRenderOutput: null,
+  job: IDLE_JOB,
+  result: null,
+  resultOpen: false,
+  importing: 0,
+  notice: null,
+  autoRender: true,
 
   setInitialData: ({ projects, styles, assets, settings }) =>
     set((state) => ({
+      booted: true,
+      theme: readPref('88cut_theme') === 'light' ? 'light' : 'dark',
+      autoRender: readPref('88cut_auto_render') !== '0',
       projects,
       styles,
       assets,
@@ -199,7 +292,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     schedulePersistProjects(projects);
   },
 
-  setActiveProjectId: (id) =>
+  setActiveProjectId: (id) => {
+    if (id === get().activeProjectId) return;
     set({
       activeProjectId: id,
       past: [],
@@ -207,8 +301,9 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       currentFrame: 0,
       isPlaying: false,
       selectedItem: null,
-      lastRenderOutput: null,
-    }),
+      scriptDraft: '',
+    });
+  },
 
   upsertProject: (project, resetHistory = false) => {
     let nextProjects: ProjectRecord[] = [];
@@ -225,14 +320,28 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     schedulePersistProjects(nextProjects);
   },
 
+  patchProject: (id, patch) => {
+    const current = get().projects.find((p) => p.id === id);
+    if (!current) return;
+    get().upsertProject({ ...current, ...patch(current), updatedAt: new Date().toISOString() });
+  },
+
   deleteProject: (id) => {
     let nextProjects: ProjectRecord[] = [];
     set((state) => {
       nextProjects = state.projects.filter((p) => p.id !== id);
       return {
         projects: nextProjects,
-        activeProjectId:
-          state.activeProjectId === id ? (nextProjects[0]?.id ?? null) : state.activeProjectId,
+        ...(state.activeProjectId === id
+          ? {
+              activeProjectId: nextProjects[0]?.id ?? null,
+              past: [],
+              future: [],
+              currentFrame: 0,
+              isPlaying: false,
+              selectedItem: null,
+            }
+          : {}),
       };
     });
     schedulePersistProjects(nextProjects);
@@ -256,13 +365,16 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   setQueue: (queue) => set({ queue }),
   setScriptDraft: (scriptDraft) => set({ scriptDraft }),
 
-  mutateTimeline: (updater) => {
+  mutateTimeline: (updater, mergeKey = '') => {
     const state = get();
     const active = state.projects.find((p) => p.id === state.activeProjectId);
     if (!active || !active.timeline) return;
 
-    const prevTimeline = structuredClone(active.timeline);
-    const nextTimeline = updater(structuredClone(active.timeline));
+    const prevTimeline = active.timeline;
+    const nextTimeline = updater(prevTimeline);
+    const now = Date.now();
+    const merge = mergeKey !== '' && lastEdit.key === mergeKey && now - lastEdit.at < 900 && state.past.length > 0;
+    lastEdit = { key: mergeKey, at: now };
 
     const updatedProject: ProjectRecord = {
       ...active,
@@ -273,7 +385,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     const nextProjects = state.projects.map((p) => (p.id === active.id ? updatedProject : p));
     set({
       projects: nextProjects,
-      past: [...state.past.slice(-39), prevTimeline],
+      past: merge ? state.past : [...state.past.slice(-39), prevTimeline],
       future: [],
     });
 
@@ -286,9 +398,10 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     if (!active || !active.timeline || state.past.length === 0) return;
 
     const previous = state.past[state.past.length - 1];
-    const current = structuredClone(active.timeline);
+    const current = active.timeline;
+    lastEdit = { key: '', at: 0 };
 
-    const updatedProject: ProjectRecord = { ...active, timeline: previous };
+    const updatedProject = withTimeline(active, previous);
     const nextProjects = state.projects.map((p) => (p.id === active.id ? updatedProject : p));
     set({
       projects: nextProjects,
@@ -304,9 +417,10 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     if (!active || !active.timeline || state.future.length === 0) return;
 
     const next = state.future[0];
-    const current = structuredClone(active.timeline);
+    const current = active.timeline;
+    lastEdit = { key: '', at: 0 };
 
-    const updatedProject: ProjectRecord = { ...active, timeline: next };
+    const updatedProject = withTimeline(active, next);
     const nextProjects = state.projects.map((p) => (p.id === active.id ? updatedProject : p));
     set({
       projects: nextProjects,
@@ -316,17 +430,19 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     schedulePersistProjects(nextProjects);
   },
 
-  setCurrentFrame: (frame) => set({ currentFrame: Math.max(0, Math.round(frame)) }),
+  setCurrentFrame: (frame) => {
+    const timeline = getActiveProject(get())?.timeline;
+    const last = timeline ? getTimelineSpan(timeline).totalFrames - 1 : 0;
+    set({ currentFrame: Math.max(0, Math.min(last, Math.round(frame) || 0)) });
+  },
   setIsPlaying: (isPlaying) => set({ isPlaying }),
   setPlaybackRate: (playbackRate) => set({ playbackRate }),
   setShowSafeZone: (showSafeZone) => set({ showSafeZone }),
-  setPreviewLut: (previewLut) => set({ previewLut }),
   toggleTheme: () =>
     set((state) => {
       const next = state.theme === 'dark' ? 'light' : 'dark';
-      if (typeof document !== 'undefined') {
-        document.documentElement.classList.toggle('light', next === 'light');
-      }
+      applyTheme(next);
+      savePref('88cut_theme', next);
       return { theme: next };
     }),
   setTimelineZoom: (z) => set({ timelineZoom: Math.max(18, Math.min(180, z)) }),
@@ -337,10 +453,34 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   setQueueDrawerOpen: (queueDrawerOpen) => set({ queueDrawerOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setSelectedItem: (selectedItem) => set({ selectedItem }),
-  setAutoEditStatus: (autoEditStatus) => set({ autoEditStatus }),
-  setRenderStatus: (renderStatus) => set({ renderStatus }),
-  setLastRenderOutput: (lastRenderOutput) => set({ lastRenderOutput }),
+  setJob: (patch) => set((state) => ({ job: { ...state.job, ...patch } })),
+  clearJob: () => set({ job: IDLE_JOB }),
+  setResult: (result) => {
+    const old = get().result;
+    if (old && old !== result) {
+      URL.revokeObjectURL(old.url);
+      URL.revokeObjectURL(old.srtUrl);
+    }
+    set({ result, ...(result ? {} : { resultOpen: false }) });
+  },
+  setResultOpen: (resultOpen) => set({ resultOpen }),
+  setImporting: (importing) => set({ importing }),
+  notify: (kind, text) => set((state) => ({ notice: { id: (state.notice?.id ?? 0) + 1, kind, text } })),
+  dismissNotice: () => set({ notice: null }),
+  setAutoRender: (autoRender) => {
+    set({ autoRender });
+    savePref('88cut_auto_render', autoRender ? '1' : '0');
+  },
 }));
+
+function applyTheme(theme: 'dark' | 'light') {
+  const root = document.documentElement;
+  root.classList.toggle('light', theme === 'light');
+  root.classList.toggle('dark', theme === 'dark');
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', theme === 'light' ? '#F2F2F7' : '#000000');
+}
 
 export function getActiveProject(state: StudioStore): ProjectRecord | null {
   return state.projects.find((p) => p.id === state.activeProjectId) ?? null;

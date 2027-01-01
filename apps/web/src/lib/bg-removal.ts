@@ -1,40 +1,22 @@
 'use client';
 
 import type { BackgroundRemovalConfig } from '@/types/timeline';
+import { drawBlurred, supportsCanvasFilter } from './canvas-blur';
 
+type Mask = { width: number; height: number; getAsFloat32Array: () => Float32Array };
 type ImageSegmenterInstance = {
-  segmentForVideo: (
-    video: HTMLVideoElement,
-    timestampMs: number,
-  ) => {
-    confidenceMasks?: Array<{
-      width: number;
-      height: number;
-      getAsFloat32Array: () => Float32Array;
-    }>;
-    categoryMask?: {
-      width: number;
-      height: number;
-      getAsUint8Array: () => Uint8Array;
-    };
-    close?: () => void;
-  };
-  segment: (
-    image: TexImageSource,
-  ) => {
-    confidenceMasks?: Array<{
-      width: number;
-      height: number;
-      getAsFloat32Array: () => Float32Array;
-    }>;
-    categoryMask?: {
-      width: number;
-      height: number;
-      getAsUint8Array: () => Uint8Array;
-    };
-    close?: () => void;
-  };
+  segment: (image: TexImageSource) => { confidenceMasks?: Mask[]; close?: () => void };
 };
+
+/** A decoded picture: a playing <video> in the preview, a canvas during export. */
+export interface FrameImage {
+  image: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement | OffscreenCanvas;
+  width: number;
+  height: number;
+}
+
+/** Keep in step with the version pinned in package.json: the wasm must match the JS. */
+const MEDIAPIPE_VERSION = '0.10.35';
 
 let segmenterPromise: Promise<ImageSegmenterInstance> | null = null;
 let segmenterInstance: ImageSegmenterInstance | null = null;
@@ -44,7 +26,7 @@ let segmenterError: string | null = null;
 // Reusable scratch canvases to avoid GC churn at 30fps
 let maskCanvas: HTMLCanvasElement | null = null;
 let fgCanvas: HTMLCanvasElement | null = null;
-let lastVideoTs = -1;
+let bgCanvas: HTMLCanvasElement | null = null;
 
 export function getBgRemovalStatus(): {
   status: 'idle' | 'loading' | 'ready' | 'error';
@@ -64,7 +46,7 @@ export async function ensureImageSegmenter(): Promise<ImageSegmenterInstance> {
     try {
       const vision = await import('@mediapipe/tasks-vision');
       const wasmFileset = await vision.FilesetResolver.forVisionTasks(
-        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm',
+        `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`,
       );
       const modelUrl =
         'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
@@ -107,37 +89,32 @@ export async function ensureImageSegmenter(): Promise<ImageSegmenterInstance> {
   return segmenterPromise;
 }
 
-function drawCover(
+/** Same geometry as CSS `object-fit: cover` + `object-position` + `scale()`. */
+export function drawCover(
   ctx: CanvasRenderingContext2D,
-  source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
-  srcW: number,
-  srcH: number,
-  dstW: number,
-  dstH: number,
+  src: FrameImage,
+  dst: { x: number; y: number; w: number; h: number },
   centerXPercent = 50,
+  centerYPercent = 50,
   scale = 1,
 ) {
-  if (srcW <= 0 || srcH <= 0) return;
-  const srcRatio = srcW / srcH;
-  const dstRatio = dstW / dstH;
-  let drawW = dstW;
-  let drawH = dstH;
-  if (srcRatio > dstRatio) {
-    drawH = dstH * scale;
-    drawW = drawH * srcRatio;
-  } else {
-    drawW = dstW * scale;
-    drawH = drawW / srcRatio;
-  }
-  const extraX = drawW - dstW;
-  const offsetX = -(extraX * (centerXPercent / 100));
-  const offsetY = -((drawH - dstH) * 0.45);
-  ctx.drawImage(source, offsetX, offsetY, drawW, drawH);
+  if (src.width <= 0 || src.height <= 0) return;
+  const fit = Math.max(dst.w / src.width, dst.h / src.height);
+  const w = src.width * fit;
+  const h = src.height * fit;
+  const px = centerXPercent / 100;
+  const py = centerYPercent / 100;
+  const x = dst.x + (dst.w - w) * px;
+  const y = dst.y + (dst.h - h) * py;
+  // Zoom around the speaker rather than the middle of the frame.
+  const ox = dst.x + dst.w * px;
+  const oy = dst.y + dst.h * 0.45;
+  ctx.drawImage(src.image, ox + (x - ox) * scale, oy + (y - oy) * scale, w * scale, h * scale);
 }
 
 function drawStudioBackground(
   ctx: CanvasRenderingContext2D,
-  video: HTMLVideoElement,
+  frame: FrameImage,
   width: number,
   height: number,
   config: BackgroundRemovalConfig,
@@ -145,21 +122,25 @@ function drawStudioBackground(
   centerXPercent: number,
   zoomScale: number,
 ) {
+  const full = { x: 0, y: 0, w: width, h: height };
   switch (config.mode) {
     case 'blur': {
-      ctx.save();
-      ctx.filter = `blur(${Math.max(2, config.blurAmount)}px) brightness(0.86)`;
-      drawCover(
-        ctx,
-        video,
-        video.videoWidth,
-        video.videoHeight,
-        width,
-        height,
-        centerXPercent,
-        zoomScale * 1.06,
-      );
-      ctx.restore();
+      // Blur on a quarter-size canvas: same look, a fraction of the work.
+      bgCanvas ??= document.createElement('canvas');
+      const w = Math.round(width / 4);
+      const h = Math.round(height / 4);
+      if (bgCanvas.width !== w || bgCanvas.height !== h) {
+        bgCanvas.width = w;
+        bgCanvas.height = h;
+      }
+      const bctx = bgCanvas.getContext('2d');
+      if (!bctx) return;
+      drawCover(bctx, frame, { x: 0, y: 0, w, h }, centerXPercent, 50, zoomScale);
+      const pad = Math.min(width, height) * 0.05;
+      const radius = Math.max(2, config.blurAmount) * (Math.min(width, height) / 360);
+      drawBlurred(ctx, bgCanvas, radius, -pad, -pad, width + pad * 2, height + pad * 2);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+      ctx.fillRect(0, 0, width, height);
       return;
     }
     case 'gradient-camt': {
@@ -217,13 +198,8 @@ function drawStudioBackground(
       if (customBgImg && customBgImg.complete && customBgImg.naturalWidth > 0) {
         drawCover(
           ctx,
-          customBgImg,
-          customBgImg.naturalWidth,
-          customBgImg.naturalHeight,
-          width,
-          height,
-          50,
-          1,
+          { image: customBgImg, width: customBgImg.naturalWidth, height: customBgImg.naturalHeight },
+          full,
         );
         return;
       }
@@ -241,12 +217,12 @@ function drawStudioBackground(
 }
 
 /**
- * Composites a single video frame with MediaPipe AI person segmentation onto `ctx`.
- * Falls back cleanly to raw video draw if segmenter is still initializing.
+ * Composites one picture with the person cut out onto `ctx`. While the model is
+ * still loading the untouched picture is drawn, so the stage never goes blank.
  */
-export function drawSegmentedVideoFrame(params: {
+export function drawSegmentedFrame(params: {
   ctx: CanvasRenderingContext2D;
-  video: HTMLVideoElement;
+  frame: FrameImage;
   width: number;
   height: number;
   config: BackgroundRemovalConfig;
@@ -254,106 +230,67 @@ export function drawSegmentedVideoFrame(params: {
   centerXPercent?: number;
   zoomScale?: number;
 }): boolean {
-  const {
-    ctx,
-    video,
-    width,
-    height,
-    config,
-    customBgImg = null,
-    centerXPercent = 50,
-    zoomScale = 1,
-  } = params;
-
-  if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+  const { ctx, frame, width, height, config, customBgImg = null, centerXPercent = 50, zoomScale = 1 } = params;
+  if (frame.width <= 0 || frame.height <= 0) return false;
+  const full = { x: 0, y: 0, w: width, h: height };
+  const drawPlain = () => {
+    drawCover(ctx, frame, full, centerXPercent, 50, zoomScale);
     return false;
-  }
+  };
+  if (!config.enabled || !segmenterInstance) return drawPlain();
 
-  if (!config.enabled || !segmenterInstance) {
-    drawCover(ctx, video, video.videoWidth, video.videoHeight, width, height, centerXPercent, zoomScale);
-    return false;
+  let mask: Float32Array | null = null;
+  let maskW = 0;
+  let maskH = 0;
+  try {
+    const result = segmenterInstance.segment(frame.image as TexImageSource);
+    const conf = result.confidenceMasks?.[0];
+    if (conf) {
+      mask = conf.getAsFloat32Array();
+      maskW = conf.width;
+      maskH = conf.height;
+    }
+    result.close?.();
+  } catch {
+    return drawPlain();
   }
+  if (!mask || maskW <= 0 || maskH <= 0) return drawPlain();
 
-  // Prepare scratch canvases
-  if (!fgCanvas) fgCanvas = document.createElement('canvas');
+  fgCanvas ??= document.createElement('canvas');
   if (fgCanvas.width !== width || fgCanvas.height !== height) {
     fgCanvas.width = width;
     fgCanvas.height = height;
   }
-  const fgCtx = fgCanvas.getContext('2d');
-  if (!fgCtx) return false;
-
-  // Draw background first on output canvas
-  drawStudioBackground(ctx, video, width, height, config, customBgImg, centerXPercent, zoomScale);
-
-  // Run MediaPipe selfie segmentation on the video frame
-  let maskData: Float32Array | null = null;
-  let maskW = 0;
-  let maskH = 0;
-  let result: ReturnType<ImageSegmenterInstance['segment']> | null = null;
-
-  try {
-    // IMAGE mode works reliably on arbitrary seeked frames (great for scrubbing & export!)
-    lastVideoTs = Math.max(lastVideoTs + 1, performance.now());
-    result = segmenterInstance.segment(video);
-    const conf = result.confidenceMasks?.[0];
-    if (conf) {
-      maskData = conf.getAsFloat32Array();
-      maskW = conf.width;
-      maskH = conf.height;
-    }
-  } catch {
-    drawCover(ctx, video, video.videoWidth, video.videoHeight, width, height, centerXPercent, zoomScale);
-    return false;
-  }
-
-  if (!maskData || maskW <= 0 || maskH <= 0) {
-    result?.close?.();
-    drawCover(ctx, video, video.videoWidth, video.videoHeight, width, height, centerXPercent, zoomScale);
-    return false;
-  }
-
-  if (!maskCanvas) maskCanvas = document.createElement('canvas');
+  maskCanvas ??= document.createElement('canvas');
   if (maskCanvas.width !== maskW || maskCanvas.height !== maskH) {
     maskCanvas.width = maskW;
     maskCanvas.height = maskH;
   }
+  const fgCtx = fgCanvas.getContext('2d');
   const mCtx = maskCanvas.getContext('2d');
-  if (!mCtx) {
-    result?.close?.();
-    return false;
-  }
+  if (!fgCtx || !mCtx) return drawPlain();
 
-  const imgData = mCtx.createImageData(maskW, maskH);
-  const pixels = imgData.data;
-  const total = maskW * maskH;
-  // Soft smoothstep threshold for clean hair/shoulder matte
-  for (let i = 0; i < total; i++) {
-    const p = maskData[i]; // person confidence [0..1]
-    const alpha = p <= 0.35 ? 0 : p >= 0.65 ? 255 : Math.round(((p - 0.35) / 0.3) * 255);
-    const o = i * 4;
-    pixels[o] = 255;
-    pixels[o + 1] = 255;
-    pixels[o + 2] = 255;
-    pixels[o + 3] = alpha;
+  const img = mCtx.createImageData(maskW, maskH);
+  for (let i = 0; i < mask.length; i++) {
+    const t = Math.max(0, Math.min(1, (mask[i] - 0.35) / 0.3));
+    img.data[i * 4 + 3] = Math.round(t * t * (3 - 2 * t) * 255);
   }
-  mCtx.putImageData(imgData, 0, 0);
-  result?.close?.();
+  mCtx.putImageData(img, 0, 0);
 
-  // Build masked foreground on fgCanvas
+  drawStudioBackground(ctx, frame, width, height, config, customBgImg, centerXPercent, zoomScale);
+
+  fgCtx.globalCompositeOperation = 'source-over';
   fgCtx.clearRect(0, 0, width, height);
-  fgCtx.save();
-  if (config.edgeSoftness > 0) {
-    fgCtx.filter = `blur(${config.edgeSoftness}px)`;
-  }
-  drawCover(fgCtx, maskCanvas, maskW, maskH, width, height, centerXPercent, zoomScale);
-  fgCtx.restore();
-
+  // The mask covers the whole picture, so it must follow the picture's own geometry.
+  const maskFrame = { image: maskCanvas, width: frame.width, height: frame.height };
+  const soft = config.edgeSoftness * (Math.min(width, height) / 360);
+  if (soft > 0 && supportsCanvasFilter()) fgCtx.filter = `blur(${soft.toFixed(1)}px)`;
+  drawCover(fgCtx, maskFrame, full, centerXPercent, 50, zoomScale);
+  if (supportsCanvasFilter()) fgCtx.filter = 'none';
   fgCtx.globalCompositeOperation = 'source-in';
-  drawCover(fgCtx, video, video.videoWidth, video.videoHeight, width, height, centerXPercent, zoomScale);
+  drawCover(fgCtx, frame, full, centerXPercent, 50, zoomScale);
   fgCtx.globalCompositeOperation = 'source-over';
 
-  // Composite cutout subject over background
   ctx.drawImage(fgCanvas, 0, 0, width, height);
   return true;
 }

@@ -1,5 +1,8 @@
 import type { Config } from 'tailwindcss';
 
+/** Channel variables, so opacity modifiers such as bg-panel/80 work in both themes. */
+const token = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
+
 const config: Config = {
   darkMode: 'class',
   content: [
@@ -10,42 +13,36 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        canvas: 'var(--bg-canvas)',
-        panel: 'var(--bg-panel)',
-        elevated: 'var(--bg-elevated)',
-        hover: 'var(--bg-hover)',
-        hairline: 'var(--border-hairline)',
+        canvas: token('bg-canvas'),
+        stage: token('bg-stage'),
+        panel: token('bg-panel'),
+        elevated: token('bg-elevated'),
+        hover: token('bg-hover'),
+        thumb: token('bg-thumb'),
+        fill: token('fill'),
+        line: token('line'),
+        hairline: 'var(--hairline)',
+        menu: 'var(--menu)',
         ink: {
-          primary: 'var(--text-primary)',
-          secondary: 'var(--text-secondary)',
-          muted: 'var(--text-muted)',
+          primary: token('text-primary'),
+          secondary: token('text-secondary'),
+          muted: token('text-muted'),
         },
         accent: {
-          blue: '#0A84FF',
-          green: '#30D158',
-          amber: '#FF9F0A',
-          red: '#FF453A',
+          blue: token('blue'),
+          green: token('green'),
+          amber: token('amber'),
+          red: token('red'),
+          // Filled buttons: white text stays readable on this one in both themes.
+          fill: '#0071E3',
         },
       },
+      opacity: { 8: '0.08', 12: '0.12', 18: '0.18', 24: '0.24', 36: '0.36' },
+      boxShadow: { pop: 'var(--shadow-pop)' },
+      transitionTimingFunction: { spring: 'var(--spring)', bouncy: 'var(--spring-bouncy)' },
       fontFamily: {
-        sans: [
-          '-apple-system',
-          'BlinkMacSystemFont',
-          '"SF Pro Display"',
-          '"SF Pro Text"',
-          '"LINE Seed Sans TH"',
-          '"IBM Plex Sans Thai"',
-          'sans-serif',
-        ],
-        mono: [
-          '"SF Mono"',
-          'ui-monospace',
-          'SFMono-Regular',
-          'Menlo',
-          'Monaco',
-          'Consolas',
-          'monospace',
-        ],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"88 UI"', '"Noto Sans Thai"', 'system-ui', 'sans-serif'],
+        mono: ['"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
       },
     },
   },

@@ -217,7 +217,7 @@ export const PopTextSchema = z.object({
   startFrame: z.number().int().nonnegative(),
   endFrame: z.number().int().nonnegative(),
   text: z.string().min(1),
-  animation: z.enum(['spring-pop', 'slide-up', 'stamp', 'camt-pill']).default('spring-pop'),
+  animation: z.enum(['spring-pop', 'slide-up', 'stamp', 'camt-pill', 'camt-title']).default('spring-pop'),
   xPercent: z.number().min(5).max(95).default(50),
   yPercent: z.number().min(10).max(90).default(28),
 });
@@ -263,7 +263,7 @@ export type HookIntro = z.infer<typeof HookIntroSchema>;
 
 export const OutroCardSchema = z.object({
   enabled: z.boolean().default(false),
-  durationFrames: z.number().int().min(15).max(150).default(45),
+  durationFrames: z.number().int().min(15).max(150).default(54),
   imageSrc: z.string().default('/brand/camt-logo.png'),
 });
 export type OutroCard = z.infer<typeof OutroCardSchema>;
@@ -308,6 +308,8 @@ export const ProjectMediaItemSchema = z.object({
   speechRatio: z.number().min(0).max(1).optional(),
   faceRatio: z.number().min(0).max(1).optional(),
   sizeBytes: z.number().int().nonnegative().default(0),
+  // True while the role was guessed by the editor rather than picked by the user.
+  autoRole: z.boolean().optional(),
 });
 export type ProjectMediaItem = z.infer<typeof ProjectMediaItemSchema>;
 
@@ -327,6 +329,8 @@ export const ProjectRecordSchema = z.object({
   name: z.string(),
   styleId: z.string(),
   aspectRatio: AspectRatioSchema,
+  // Optional headline shown over the opening seconds; blank = taken from the speech.
+  headline: z.string().optional(),
   media: z.array(ProjectMediaItemSchema),
   timeline: TimelineJSONSchema.nullable(),
   status: ProjectStatusSchema,
@@ -371,6 +375,7 @@ export const BatchJobRecordSchema = z.object({
 export type BatchJobRecord = z.infer<typeof BatchJobRecordSchema>;
 
 export const AsrEngineSchema = z.enum([
+  'auto',
   'openthaigpt-2.1',
   'whisper-th-fast',
   'thonburian-whisper',
@@ -383,7 +388,7 @@ export const AiProviderModeSchema = z.enum(['offline', 'hybrid-free']);
 export type AiProviderMode = z.infer<typeof AiProviderModeSchema>;
 
 export const AppSettingsSchema = z.object({
-  asrEngine: AsrEngineSchema.default('openthaigpt-2.1'),
+  asrEngine: AsrEngineSchema.default('auto'),
   aiProviderMode: AiProviderModeSchema.default('offline'),
   geminiApiKey: z.string().default(''),
   geminiModel: z.string().default('gemini-2.5-flash'),

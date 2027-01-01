@@ -1,424 +1,234 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut } from 'lucide-react';
-import { formatTimecode, getActiveProject, useStudioStore } from '@/store/studio-store';
-import { createEmptyTimeline } from '@/types/timeline';
+import React, { useEffect, useRef, useState } from 'react';
+import { Minus, Plus } from 'lucide-react';
+import { getTimelineSpan } from '@/lib/timeline-math';
+import {
+  formatTimecode,
+  getActiveProject,
+  useStudioStore,
+  type SelectedTimelineItem,
+} from '@/store/studio-store';
+import type { TimelineJSON } from '@/types/timeline';
+import { SelectionCard } from './Inspector';
 
-const LABEL_COL_WIDTH = 132;
+const LANES = ['สติกเกอร์', 'ภาพแทรก', 'คลิปพูด', 'ซับ', 'เอฟเฟกต์', 'เพลง'];
+const ZOOM_STEPS = [18, 28, 48, 72, 108, 160];
+const EMPTY: TimelineJSON['aRollClips'] = [];
 
-export const BottomTimeline: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
-  const activeProject = useStudioStore(getActiveProject);
-  const currentFrame = useStudioStore((s) => s.currentFrame);
-  const timelineZoom = useStudioStore((s) => s.timelineZoom);
-  const selectedItem = useStudioStore((s) => s.selectedItem);
+interface ChipProps {
+  left: number;
+  width: number;
+  label: string;
+  tint: string;
+  selected?: boolean;
+  onSelect: () => void;
+}
 
-  const setCurrentFrame = useStudioStore((s) => s.setCurrentFrame);
-  const setTimelineZoom = useStudioStore((s) => s.setTimelineZoom);
-  const setSelectedItem = useStudioStore((s) => s.setSelectedItem);
+const Chip: React.FC<ChipProps> = ({ left, width, label, tint, selected, onSelect }) => (
+  <button
+    type="button"
+    onClick={onSelect}
+    aria-label={label}
+    style={{ left, width, backgroundColor: `rgb(${tint} / ${selected ? 0.55 : 0.28})` }}
+    className={`absolute inset-y-[3px] truncate rounded-[7px] px-1.5 text-left text-[11px] font-medium text-ink-primary transition-[background-color,box-shadow] duration-150 ${
+      selected ? 'shadow-[inset_0_0_0_2px_rgb(var(--text-primary)/0.85)]' : ''
+    }`}
+  >
+    {label}
+  </button>
+);
 
-  const [height, setHeight] = useState(218);
-  const scrollAreaRef = useRef<HTMLDivElement>(null);
-
-  const timeline = useMemo(
-    () =>
-      activeProject?.timeline ??
-      createEmptyTimeline(activeProject?.aspectRatio ?? '9:16', activeProject?.styleId),
-    [activeProject],
+/** Moves by itself, so the lanes do not re-render thirty times a second. */
+const Playhead: React.FC<{ pxPerFrame: number; scroller: React.RefObject<HTMLDivElement | null> }> = ({
+  pxPerFrame,
+  scroller,
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const place = () => {
+      const { currentFrame, isPlaying } = useStudioStore.getState();
+      const x = currentFrame * pxPerFrame;
+      if (ref.current) ref.current.style.transform = `translateX(${x}px)`;
+      const box = scroller.current;
+      if (isPlaying && box && (x < box.scrollLeft || x > box.scrollLeft + box.clientWidth - 48)) {
+        box.scrollTo({ left: Math.max(0, x - 48), behavior: 'smooth' });
+      }
+    };
+    place();
+    return useStudioStore.subscribe(place);
+  }, [pxPerFrame, scroller]);
+  return (
+    <div ref={ref} className="pointer-events-none absolute inset-y-0 left-0 z-20 w-0">
+      <div className="absolute inset-y-0 -left-px w-[2px] bg-accent-red" />
+      <div className="absolute -left-[6px] top-[14px] h-3 w-3 rounded-full bg-accent-red" />
+    </div>
   );
+};
 
-  const fps = timeline.meta.fps || 30;
-  const hookFrames =
-    timeline.hookIntro && timeline.hookIntro.enabled
-      ? Math.max(
-          15,
-          Math.round((timeline.hookIntro.sourceEndSec - timeline.hookIntro.sourceStartSec) * fps),
-        )
-      : 0;
-  const outroFrames =
-    timeline.outroCard && timeline.outroCard.enabled
-      ? Math.max(15, timeline.outroCard.durationFrames)
-      : 0;
-  const totalFrames = Math.max(60, timeline.meta.durationInFrames + hookFrames + outroFrames);
-  const totalSeconds = totalFrames / fps;
-  const pxPerFrame = timelineZoom / fps;
-  const trackWidthPx = Math.max(640, Math.ceil(totalSeconds * timelineZoom) + 80);
+const Now: React.FC<{ fps: number }> = ({ fps }) => (
+  <span className="font-mono text-[12px] tabular-nums">{formatTimecode(useStudioStore((s) => s.currentFrame), fps)}</span>
+);
 
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startH = height;
-    const onMove = (ev: MouseEvent) => {
-      setHeight(Math.max(170, Math.min(360, startH + (startY - ev.clientY))));
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+export const BottomTimeline: React.FC<{ isMobile: boolean }> = ({ isMobile }) => {
+  const timeline = useStudioStore((s) => getActiveProject(s)?.timeline ?? null);
+  const zoom = useStudioStore((s) => s.timelineZoom);
+  const selected = useStudioStore((s) => s.selectedItem);
+  const { setCurrentFrame, setTimelineZoom, setSelectedItem, setIsPlaying } = useStudioStore.getState();
+  const [height, setHeight] = useState(232);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  const span = timeline
+    ? getTimelineSpan(timeline)
+    : { fps: 30, hookFrames: 0, bodyFrames: 0, outroFrames: 0, totalFrames: 300, outroStart: 300 };
+  const { fps, hookFrames, outroFrames, totalFrames, outroStart } = span;
+  const px = zoom / fps;
+  const width = Math.ceil(totalFrames * px) + 80;
+  const at = (f: number) => (f + hookFrames) * px;
+  const step = zoom >= 64 ? 1 : zoom >= 32 ? 2 : 5;
+  const ticks = Array.from({ length: Math.floor(width / zoom / step) + 1 }, (_, i) => i * step);
+
+  const isSel = (kind: SelectedTimelineItem['kind'], id: string) => selected?.kind === kind && selected.id === id;
+  const select = (kind: SelectedTimelineItem['kind'], id: string, frame: number) => {
+    setIsPlaying(false);
+    setSelectedItem({ kind, id });
+    setCurrentFrame(frame + hookFrames);
   };
 
-  const seekFromPointer = (clientX: number) => {
-    const container = scrollAreaRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const x = clientX - rect.left + container.scrollLeft;
-    const frame = Math.max(0, Math.min(totalFrames - 1, Math.round(x / pxPerFrame)));
-    setCurrentFrame(frame);
+  const seek = (clientX: number) => {
+    const box = scroller.current;
+    if (box) setCurrentFrame((clientX - box.getBoundingClientRect().left + box.scrollLeft) / px);
   };
-
-  const handleRulerPointerDown = (e: React.PointerEvent) => {
+  const scrub = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!timeline) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    seekFromPointer(e.clientX);
-    const onMove = (ev: PointerEvent) => seekFromPointer(ev.clientX);
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    setIsPlaying(false);
+    seek(e.clientX);
   };
-
-  const tickStepSec = timelineZoom >= 64 ? 1 : timelineZoom >= 32 ? 2 : 5;
-  const rulerTicks: number[] = [];
-  for (let s = 0; s <= Math.ceil(totalSeconds); s += tickStepSec) {
-    rulerTicks.push(s);
-  }
-
-  const beatFrames = timeline.bgmTrack?.beatFrames ?? [];
-  const playheadLeft = currentFrame * pxPerFrame;
-  const stickers = timeline.stickers ?? [];
-
-  const tracks = [
-    { key: 's1', label: 'Stickers', dot: 'bg-accent-amber' },
-    { key: 'v2', label: 'B-Roll', dot: 'bg-accent-green' },
-    { key: 'v1', label: 'A-Roll', dot: 'bg-accent-blue' },
-    { key: 't1', label: 'Captions', dot: 'bg-ink-secondary' },
-    { key: 'a1', label: 'SFX', dot: 'bg-accent-amber' },
-    { key: 'a2', label: 'BGM', dot: 'bg-accent-blue/60' },
-  ];
-
-  const labelColW = embedded ? 86 : LABEL_COL_WIDTH;
+  const resize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const startY = e.clientY;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setHeight(Math.max(200, Math.min(400, height + startY - ev.clientY)));
+    const end = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('lostpointercapture', end);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('lostpointercapture', end);
+  };
+  const zoomBy = (dir: 1 | -1) => {
+    const next = dir > 0 ? ZOOM_STEPS.find((z) => z > zoom) : [...ZOOM_STEPS].reverse().find((z) => z < zoom);
+    if (next) setTimelineZoom(next);
+  };
 
   return (
     <section
-      style={embedded ? undefined : { height }}
-      className={`${
-        embedded ? 'flex-1 h-full min-h-0' : 'shrink-0 border-t border-hairline'
-      } bg-panel flex flex-col select-none relative`}
+      aria-label="ไทม์ไลน์"
+      style={isMobile ? undefined : { height }}
+      className={`relative flex select-none flex-col bg-panel ${isMobile ? 'min-h-0 flex-1' : 'shrink-0 border-t border-hairline'}`}
     >
-      {/* Subtle Top Drag Handle (Desktop only) */}
-      {!embedded ? (
+      {!isMobile ? (
         <div
-          onMouseDown={startResize}
-          title="Drag to resize timeline"
-          className="h-1 w-full cursor-ns-resize hover:bg-accent-blue/60 transition-colors absolute top-0 left-0 z-20"
+          onPointerDown={resize}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="ลากเพื่อปรับความสูงไทม์ไลน์"
+          className="absolute inset-x-0 -top-1 z-30 h-2 cursor-ns-resize touch-none"
         />
       ) : null}
 
-      {/* Apple Magnetic Timeline Header Bar */}
-      <div className="h-8 px-3 lg:px-4 border-b border-hairline flex items-center justify-between text-[11px] text-ink-secondary">
-        <div className="flex items-center gap-2 lg:gap-3 tabular-nums min-w-0">
-          <span className="font-mono font-medium text-ink-primary shrink-0">
-            {formatTimecode(currentFrame, fps)}
-          </span>
-          <span className="truncate text-[10px] lg:text-[11px]">
-            {timeline.aRollClips.length} A · {timeline.bRollOverlays.length} B · {stickers.length} Stk ·{' '}
-            {timeline.sfxEvents.length} SFX
-          </span>
-          {timeline.bgmTrack?.bpm ? (
-            <span className="hidden sm:inline px-2 py-0.5 rounded-full bg-accent-blue/12 text-accent-blue text-[10px] font-medium shrink-0">
-              {timeline.bgmTrack.bpm} BPM
-            </span>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setTimelineZoom(timelineZoom - 12)}
-            className="h-6 w-6 rounded-md hover:bg-hover flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.6} />
+      {isMobile ? <SelectionCard /> : null}
+
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-hairline pl-4 pr-2">
+        <Now fps={fps} />
+        <div className="flex items-center">
+          <button type="button" onClick={() => zoomBy(-1)} disabled={zoom <= ZOOM_STEPS[0]} aria-label="ย่อไทม์ไลน์" className="btn-icon h-8 w-8 max-lg:h-10 max-lg:w-10">
+            <Minus className="h-4 w-4" />
           </button>
-          <span className="font-mono tabular-nums w-9 text-center text-[10px] text-ink-secondary">
-            {Math.round((timelineZoom / 48) * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setTimelineZoom(timelineZoom + 12)}
-            className="h-6 w-6 rounded-md hover:bg-hover flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
-            title="Zoom In"
-          >
-            <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.6} />
+          <button type="button" onClick={() => zoomBy(1)} disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]} aria-label="ขยายไทม์ไลน์" className="btn-icon h-8 w-8 max-lg:h-10 max-lg:w-10">
+            <Plus className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      {/* Multi-Track Canvas */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div
-          style={{ width: labelColW }}
-          className="shrink-0 bg-panel border-r border-hairline flex flex-col"
-        >
-          <div className="h-7 border-b border-hairline px-2.5 flex items-center text-[10px] font-medium text-ink-muted">
-            Tracks
-          </div>
-          <div className="flex-1 flex flex-col">
-            {tracks.map((tr) => (
-              <div
-                key={tr.key}
-                className="flex-1 px-2.5 border-b border-hairline/60 last:border-b-0 flex items-center gap-1.5 text-[10px] lg:text-[11px] font-medium text-ink-secondary truncate"
-              >
-                <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${tr.dot}`} />
-                <span className="truncate">{tr.label}</span>
-              </div>
-            ))}
-          </div>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-[78px] shrink-0 flex-col border-r border-hairline lg:w-[96px]">
+          <div className="h-7 shrink-0 border-b border-hairline" />
+          {LANES.map((l) => (
+            <div key={l} className="flex min-h-0 flex-1 items-center border-b border-hairline pl-3 text-[11px] text-ink-secondary last:border-b-0 lg:pl-4 lg:text-[12px]">
+              {l}
+            </div>
+          ))}
         </div>
 
-        <div ref={scrollAreaRef} className="flex-1 overflow-x-auto overflow-y-hidden relative bg-canvas touch-scroll">
-          <div style={{ width: trackWidthPx }} className="h-full flex flex-col relative">
-            {/* Touch-Friendly Timecode Ruler */}
+        <div ref={scroller} className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-canvas">
+          <div style={{ width }} className="relative flex h-full min-w-full flex-col">
             <div
-              onPointerDown={handleRulerPointerDown}
-              className="h-7 border-b border-hairline bg-panel/60 relative cursor-ew-resize touch-none"
+              onPointerDown={scrub}
+              onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && seek(e.clientX)}
+              className="relative h-7 shrink-0 cursor-ew-resize touch-none border-b border-hairline"
             >
-              {rulerTicks.map((sec) => (
-                <div
-                  key={sec}
-                  style={{ left: sec * timelineZoom }}
-                  className="absolute top-0 bottom-0 border-l border-hairline pl-1.5 flex items-center text-[10px] font-mono tabular-nums text-ink-muted"
+              {ticks.map((t) => (
+                <span
+                  key={t}
+                  style={{ left: t * zoom }}
+                  className="absolute inset-y-0 flex items-center border-l border-hairline pl-1.5 font-mono text-[11px] tabular-nums text-ink-muted"
                 >
-                  {formatTimecode(sec * fps, fps).slice(0, 5)}
-                </div>
+                  {Math.floor(t / 60)}:{String(t % 60).padStart(2, '0')}
+                </span>
               ))}
             </div>
 
-            <div className="flex-1 flex flex-col relative">
-              {beatFrames.map((bf, i) => (
-                <div
-                  key={i}
-                  style={{ left: (bf + hookFrames) * pxPerFrame }}
-                  className="pointer-events-none absolute top-0 bottom-0 border-l border-accent-blue/10"
-                />
-              ))}
-
-              {/* Stickers */}
+            {[0, 1, 2, 3, 4, 5].map((lane) => (
               <div
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) seekFromPointer(e.clientX);
-                }}
-                className="flex-1 border-b border-hairline/50 relative"
+                key={lane}
+                onClick={(e) => e.target === e.currentTarget && timeline && seek(e.clientX)}
+                className="relative min-h-0 flex-1 border-b border-hairline last:border-b-0"
               >
-                {stickers.map((st) => {
-                  const isSel = selectedItem?.kind === 'sticker' && selectedItem.id === st.id;
-                  return (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedItem({ kind: 'sticker', id: st.id });
-                        setCurrentFrame(st.startFrame + hookFrames);
-                      }}
-                      style={{
-                        left: (st.startFrame + hookFrames) * pxPerFrame,
-                        width: Math.max(24, (st.endFrame - st.startFrame) * pxPerFrame),
-                      }}
-                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] truncate border transition-all ${
-                        isSel
-                          ? 'bg-accent-amber/35 border-accent-amber text-ink-primary'
-                          : 'bg-accent-amber/15 border-accent-amber/35 text-ink-primary hover:bg-accent-amber/25'
-                      }`}
-                    >
-                      {st.content}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* B-Roll */}
-              <div
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) seekFromPointer(e.clientX);
-                }}
-                className="flex-1 border-b border-hairline/50 relative"
-              >
-                {timeline.bRollOverlays.map((ov) => {
-                  const isSel = selectedItem?.kind === 'broll' && selectedItem.id === ov.id;
-                  return (
-                    <button
-                      key={ov.id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedItem({ kind: 'broll', id: ov.id });
-                        setCurrentFrame(ov.timelineStartFrame + hookFrames);
-                      }}
-                      style={{
-                        left: (ov.timelineStartFrame + hookFrames) * pxPerFrame,
-                        width: Math.max(22, ov.durationInFrames * pxPerFrame),
-                      }}
-                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] font-medium truncate border transition-all ${
-                        isSel
-                          ? 'bg-accent-green/35 border-accent-green text-ink-primary'
-                          : 'bg-accent-green/15 border-accent-green/40 text-ink-primary hover:bg-accent-green/25'
-                      }`}
-                    >
-                      {ov.layout === 'split-top' ? 'Split' : 'B-Roll'} · {ov.transitionIn?.type ?? 'cut'}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* A-Roll */}
-              <div
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) seekFromPointer(e.clientX);
-                }}
-                className="flex-1 border-b border-hairline/50 relative"
-              >
-                {timeline.hookIntro && timeline.hookIntro.enabled && hookFrames > 0 ? (
-                  <div
-                    style={{ left: 0, width: Math.max(24, hookFrames * pxPerFrame) }}
-                    className="absolute top-0.5 bottom-0.5 rounded-md px-1.5 flex items-center text-[10px] font-semibold bg-accent-amber/20 border border-accent-amber/45 text-accent-amber truncate"
-                  >
-                    HOOK
+                {timeline && lane === 0
+                  ? (timeline.stickers ?? []).map((s) => (
+                      <Chip key={s.id} left={at(s.startFrame)} width={Math.max(26, (s.endFrame - s.startFrame) * px)} label={s.content} tint="255 159 10" selected={isSel('sticker', s.id)} onSelect={() => select('sticker', s.id, s.startFrame + 8)} />
+                    ))
+                  : null}
+                {timeline && lane === 1
+                  ? timeline.bRollOverlays.map((b) => (
+                      <Chip key={b.id} left={at(b.timelineStartFrame)} width={Math.max(22, b.durationInFrames * px)} label={b.layout === 'split-top' ? 'ครึ่งบน' : 'เต็มจอ'} tint="48 209 88" selected={isSel('broll', b.id)} onSelect={() => select('broll', b.id, b.timelineStartFrame)} />
+                    ))
+                  : null}
+                {lane === 2
+                  ? (timeline?.aRollClips ?? EMPTY).map((c, i) => (
+                      <Chip key={c.id} left={at(c.timelineStartFrame)} width={Math.max(10, c.durationInFrames * px - 1)} label={String(i + 1)} tint="10 132 255" selected={isSel('aroll', c.id)} onSelect={() => select('aroll', c.id, c.timelineStartFrame)} />
+                    ))
+                  : null}
+                {lane === 2 && hookFrames > 0 ? (
+                  <div style={{ left: 0, width: hookFrames * px - 1 }} className="absolute inset-y-[3px] flex items-center truncate rounded-[7px] bg-accent-amber/36 px-1.5 text-[11px] font-medium">
+                    เปิดคลิป
                   </div>
                 ) : null}
-
-                {timeline.aRollClips.map((clip, idx) => {
-                  const isSel = selectedItem?.kind === 'aroll' && selectedItem.id === clip.id;
-                  return (
-                    <button
-                      key={clip.id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedItem({ kind: 'aroll', id: clip.id });
-                        setCurrentFrame(clip.timelineStartFrame + hookFrames);
-                      }}
-                      style={{
-                        left: (clip.timelineStartFrame + hookFrames) * pxPerFrame,
-                        width: Math.max(16, clip.durationInFrames * pxPerFrame - 1),
-                      }}
-                      title="คลิกเพื่อเปลี่ยน Transition ของซีนนี้"
-                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] font-medium truncate border transition-all ${
-                        isSel
-                          ? 'bg-accent-blue/40 border-accent-blue text-ink-primary'
-                          : 'bg-accent-blue/18 border-accent-blue/40 text-ink-primary hover:bg-accent-blue/28'
-                      }`}
-                    >
-                      A{idx + 1}
-                      {clip.transitionIn && clip.transitionIn.type !== 'cut'
-                        ? ` · ${clip.transitionIn.type}`
-                        : ''}
-                    </button>
-                  );
-                })}
-
-                {timeline.outroCard && timeline.outroCard.enabled && outroFrames > 0 ? (
-                  <div
-                    style={{
-                      left: (timeline.meta.durationInFrames + hookFrames) * pxPerFrame,
-                      width: Math.max(28, outroFrames * pxPerFrame),
-                    }}
-                    className="absolute top-0.5 bottom-0.5 rounded-md px-1.5 flex items-center text-[10px] font-bold bg-white/90 text-black truncate"
-                  >
+                {lane === 2 && timeline && outroFrames > 0 ? (
+                  <div style={{ left: outroStart * px, width: outroFrames * px }} className="absolute inset-y-[3px] flex items-center truncate rounded-[7px] bg-white px-1.5 text-[11px] font-semibold text-black shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]">
                     CAMT
                   </div>
                 ) : null}
-              </div>
-
-              {/* Captions */}
-              <div
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) seekFromPointer(e.clientX);
-                }}
-                className="flex-1 border-b border-hairline/50 relative"
-              >
-                {timeline.captions.map((cap) => (
-                  <button
-                    key={cap.id}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCurrentFrame(cap.startFrame + hookFrames);
-                    }}
-                    style={{
-                      left: (cap.startFrame + hookFrames) * pxPerFrame,
-                      width: Math.max(18, (cap.endFrame - cap.startFrame) * pxPerFrame - 1),
-                    }}
-                    className="absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] truncate bg-elevated border border-hairline text-ink-primary hover:border-accent-blue/60"
-                  >
-                    {cap.text}
-                  </button>
-                ))}
-              </div>
-
-              {/* SFX */}
-              <div
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) seekFromPointer(e.clientX);
-                }}
-                className="flex-1 border-b border-hairline/50 relative"
-              >
-                {timeline.sfxEvents.map((sfx) => {
-                  const isSel = selectedItem?.kind === 'sfx' && selectedItem.id === sfx.id;
-                  return (
-                    <button
-                      key={sfx.id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedItem({ kind: 'sfx', id: sfx.id });
-                        setCurrentFrame(sfx.startFrame + hookFrames);
-                      }}
-                      style={{
-                        left: (sfx.startFrame + hookFrames) * pxPerFrame,
-                        width: Math.max(22, 16 * pxPerFrame),
-                      }}
-                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1 text-[9px] font-semibold truncate border ${
-                        isSel
-                          ? 'bg-accent-amber/40 border-accent-amber text-ink-primary'
-                          : 'bg-accent-amber/15 border-accent-amber/40 text-accent-amber hover:bg-accent-amber/25'
-                      }`}
-                    >
-                      SFX
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* BGM */}
-              <div
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) seekFromPointer(e.clientX);
-                }}
-                className="flex-1 relative"
-              >
-                {timeline.bgmTrack ? (
-                  <div
-                    style={{ left: 0, width: Math.max(80, totalFrames * pxPerFrame) }}
-                    className="absolute top-0.5 bottom-0.5 rounded-md px-2.5 flex items-center text-[10px] font-medium text-ink-secondary bg-elevated/80 border border-hairline truncate"
-                  >
-                    BGM · {timeline.bgmTrack.bpm ?? 118} BPM · Auto-Ducking
+                {timeline && lane === 3
+                  ? timeline.captions.map((c) => (
+                      <Chip key={c.id} left={at(c.startFrame)} width={Math.max(14, (c.endFrame - c.startFrame) * px - 1)} label={c.text} tint="142 142 147" onSelect={() => select('caption', c.id, c.startFrame)} selected={isSel('caption', c.id)} />
+                    ))
+                  : null}
+                {timeline && lane === 4
+                  ? timeline.sfxEvents.map((s) => (
+                      <Chip key={s.id} left={at(s.startFrame)} width={Math.max(18, 12 * px)} label="♪" tint="191 90 242" selected={isSel('sfx', s.id)} onSelect={() => select('sfx', s.id, s.startFrame)} />
+                    ))
+                  : null}
+                {timeline?.bgmTrack && lane === 5 ? (
+                  <div style={{ left: 0, width: totalFrames * px }} className="absolute inset-y-[3px] flex items-center truncate rounded-[7px] bg-fill/24 px-2 text-[11px] text-ink-secondary">
+                    เบาลงเองตอนมีคนพูด
                   </div>
                 ) : null}
               </div>
-
-              {/* Apple Blue Playhead Needle */}
-              <div
-                style={{ left: playheadLeft }}
-                className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] bg-accent-blue z-10"
-              >
-                <div className="w-2.5 h-2.5 -ml-[4px] -mt-1.5 rounded-full bg-accent-blue shadow-[0_0_8px_rgba(10,132,255,0.65)]" />
-              </div>
-            </div>
+            ))}
+            {timeline ? <Playhead pxPerFrame={px} scroller={scroller} /> : null}
           </div>
         </div>
       </div>

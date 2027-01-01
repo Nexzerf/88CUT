@@ -7,19 +7,19 @@ export const CAMT_CMU_STYLE_ID = 'style-camt-cmu';
 export const CAMT_CMU_STYLE_SLUG = 'camt-cmu';
 
 /**
- * Calibrated directly from the user's @camtcmu Google Drive reference videos:
- * - 9:16 30fps vertical, 98-100% speech density (tight 0.22s silence cut)
- * - White text with warm CAMT Copper-Orange (#EA580C) outer stroke + CMU Royal Purple (#6D28D9) emphasis stroke
- * - Dual bundled fonts: CMU Font (2025) for Hook headlines & chapter callouts + LINE Seed Sans TH for Thai subtitles
- * - Mixed split-top (46% top-half B-Roll over talking head) & fullscreen B-Roll cutaways
- * - Warm light-leak flash / whip-pan transitions + official 1.5s CAMT CMU white end-card outro
+ * Measured from the @camtcmu reference clips (18 finished videos, 9:16 at 30 fps):
+ * - White single-line captions with a black outline around 77% of the height
+ * - Keywords filled orange or purple inside a white outline with a hard black shadow
+ * - Two-line orange/purple headline over the first seconds, flat orange chapter tags
+ * - Tight jump cuts with punch-ins, few effects, B-roll on the top half or full screen
+ * - White end card with the CAMT logo
  */
 export const CAMT_CMU_STYLE_BLUEPRINT: StyleBlueprint = {
   id: CAMT_CMU_STYLE_ID,
   slug: CAMT_CMU_STYLE_SLUG,
-  name: 'CAMT CMU (Ref Calibrated)',
+  name: 'CAMT CMU',
   description:
-    'Calibrated from @camtcmu refs: CMU + LINE Seed Sans TH dual fonts, white text with CAMT Orange (#EA580C) & CMU Purple (#6D28D9) stroke, split-top B-roll, orange chapter pills, light-leak flash, and CAMT end-card outro.',
+    'ตัดตามคลิป @camtcmu: ซับขาวขอบดำ คำสำคัญสีส้ม/ม่วง หัวข้อ 2 บรรทัด ป้ายส้ม B-roll ครึ่งจอ และปิดท้ายด้วยโลโก้ CAMT',
   aspectRatio: '9:16',
   pacing: {
     removeSilenceThresholdDb: -34,
@@ -35,14 +35,14 @@ export const CAMT_CMU_STYLE_BLUEPRINT: StyleBlueprint = {
   },
   captionStyle: {
     preset: 'camt-brand',
-    fontFamily: 'LINE Seed Sans TH',
+    fontFamily: 'CMU',
     headlineFontFamily: 'CMU',
-    fontSize: 54,
+    fontSize: 58,
     primaryColor: '#FFFFFF',
-    highlightColor: '#6D28D9',
-    strokeColor: '#EA580C',
-    positionYPercent: 75,
-    maxWordsPerLine: 5,
+    highlightColor: '#8566FF',
+    strokeColor: '#FF6600',
+    positionYPercent: 77,
+    maxWordsPerLine: 7,
   },
   brollRules: {
     enabled: true,
@@ -52,13 +52,13 @@ export const CAMT_CMU_STYLE_BLUEPRINT: StyleBlueprint = {
     brollLayout: 'mixed',
   },
   transitionRules: {
-    preferredTypes: ['whip-pan', 'flash', 'zoom-blur', 'slide-up', 'wipe-left', 'cross-dissolve'],
+    preferredTypes: ['flash', 'zoom-blur', 'whip-pan'],
     useSfxOnTransition: true,
   },
   audioRules: {
-    bgmVolumeDb: -16,
-    duckedBgmVolumeDb: -26,
-    sfxVolumeDb: -7,
+    bgmVolumeDb: -17,
+    duckedBgmVolumeDb: -25,
+    sfxVolumeDb: -12,
     vocalPolishEnabled: true,
   },
   colorStyle: {
@@ -73,7 +73,7 @@ export const DEFAULT_STYLE_BLUEPRINT: StyleBlueprint = {
   slug: DEFAULT_STYLE_SLUG,
   name: '88CUT Viral Clean',
   description:
-    'Tight Thai talking-head pacing with beat-snapped cuts, punch-in emphasis, semantic B-roll overlays, and crisp pop-highlight subtitles.',
+    'คลิปพูดหน้ากล้องจังหวะเร็ว ซับไฮไลต์เหลืองทีละคำ พร้อมสติกเกอร์',
   aspectRatio: '9:16',
   pacing: {
     removeSilenceThresholdDb: -34,
