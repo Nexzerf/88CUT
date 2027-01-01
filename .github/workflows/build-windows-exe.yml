@@ -103,7 +103,7 @@ jobs:
           $tag = "v1.0.2"
           $setup = (Get-ChildItem apps/desktop/dist/88CUT-Setup-*.exe | Select-Object -First 1).FullName
           $portable = (Get-ChildItem apps/desktop/dist/88CUT-Portable-*.exe | Select-Object -First 1).FullName
-          $notes = @"
+          $notes = @'
           ## 88CUT v1.0.2 — Windows Desktop App (x64)
 
           - **88CUT-Setup-1.0.2.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
@@ -120,7 +120,7 @@ jobs:
           ### Watch Folders
           - `%USERPROFILE%\Documents\88CUT\inbox\camt-cmu\`
           - `%USERPROFILE%\Documents\88CUT\inbox\88cut-viral-clean\`
-          "@
+          '@
 
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
