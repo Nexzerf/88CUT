@@ -60,7 +60,15 @@ const STICKER_ANIMS: Array<{ value: StickerAnimation; label: string }> = [
   { value: 'stamp', label: 'Stamp' },
 ];
 
-export const RightInspector: React.FC = () => {
+interface RightInspectorProps {
+  mobileMode?: boolean;
+  forcedTab?: 'director' | 'stickers' | 'audio';
+}
+
+export const RightInspector: React.FC<RightInspectorProps> = ({
+  mobileMode = false,
+  forcedTab,
+}) => {
   const rightTab = useStudioStore((s) => s.rightTab);
   const activeProject = useStudioStore(getActiveProject);
   const assets = useStudioStore((s) => s.assets);
@@ -76,7 +84,17 @@ export const RightInspector: React.FC = () => {
 
   const [editingWordKey, setEditingWordKey] = useState<string | null>(null);
   const [wordDraft, setWordDraft] = useState('');
+  const [mobileAudioSubTab, setMobileAudioSubTab] = useState<'sfx' | 'captions'>('captions');
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const activeTab: 'director' | 'stickers' | 'sfx' | 'captions' =
+    forcedTab === 'director'
+      ? 'director'
+      : forcedTab === 'stickers'
+        ? 'stickers'
+        : forcedTab === 'audio'
+          ? mobileAudioSubTab
+          : rightTab;
 
   const timeline = activeProject?.timeline ?? null;
   const fps = timeline?.meta.fps ?? 30;
@@ -298,33 +316,63 @@ export const RightInspector: React.FC = () => {
   };
 
   return (
-    <aside className="w-[336px] shrink-0 bg-panel border-l border-hairline flex flex-col min-h-0 select-none">
+    <aside
+      className={`${
+        mobileMode ? 'w-full flex-1' : 'w-[336px] shrink-0 border-l border-hairline'
+      } bg-panel flex flex-col min-h-0 select-none`}
+    >
       {/* Header Segmented Control */}
-      <div className="h-12 px-3 border-b border-hairline flex items-center">
-        <div className="w-full apple-segmented grid grid-cols-4">
-          {(
-            [
-              ['director', 'Director'],
-              ['stickers', 'Stickers'],
-              ['sfx', 'SFX'],
-              ['captions', 'Captions'],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setRightTab(k)}
-              className={`py-1 text-[11px] font-medium rounded-[7px] transition-all ${
-                rightTab === k
-                  ? 'apple-segmented-active'
-                  : 'text-ink-secondary hover:text-ink-primary'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+      {!forcedTab ? (
+        <div className="h-12 px-3 border-b border-hairline flex items-center shrink-0">
+          <div className="w-full apple-segmented grid grid-cols-4">
+            {(
+              [
+                ['director', 'Director'],
+                ['stickers', 'Stickers'],
+                ['sfx', 'SFX'],
+                ['captions', 'Captions'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setRightTab(k)}
+                className={`py-1 text-[11px] font-medium rounded-[7px] transition-all ${
+                  activeTab === k
+                    ? 'apple-segmented-active'
+                    : 'text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : forcedTab === 'audio' ? (
+        <div className="h-11 px-3 border-b border-hairline flex items-center shrink-0">
+          <div className="w-full apple-segmented grid grid-cols-2">
+            {(
+              [
+                ['captions', 'ซับไทย (Captions)'],
+                ['sfx', 'Sound FX'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setMobileAudioSubTab(k)}
+                className={`py-1 text-[11px] font-medium rounded-[7px] transition-all ${
+                  mobileAudioSubTab === k
+                    ? 'apple-segmented-active'
+                    : 'text-ink-secondary hover:text-ink-primary'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Contextual Selection Cards */}
       {selectedARoll ? (
@@ -600,19 +648,20 @@ export const RightInspector: React.FC = () => {
       ) : null}
 
       {/* Main Inspector Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+      <div className="flex-1 overflow-y-auto touch-scroll p-3.5 space-y-3.5">
         {!timeline || timeline.aRollClips.length === 0 ? (
-          <div className="py-12 px-4 text-center space-y-2">
+          <div className="py-10 px-4 text-center space-y-2">
             <div className="text-[13px] font-semibold text-ink-primary">Ready to Direct</div>
             <p className="text-[11px] text-ink-muted leading-relaxed">
-              เพิ่มคลิปทางซ้ายแล้วกด <strong className="text-ink-secondary">Auto-Edit พร้อมส่ง</strong>{' '}
-              เพื่อใช้งาน AI ตัดพื้นหลัง, Transitions, Stickers, SFX และซับไทย OpenThai2.1
+              เพิ่มคลิปในแถบ <strong className="text-ink-secondary">Clips</strong> แล้วกด{' '}
+              <strong className="text-ink-secondary">Auto-Edit พร้อมส่ง</strong> เพื่อใช้งาน AI
+              ตัดพื้นหลัง, Transitions, Stickers, SFX และซับไทย OpenThai2.1
             </p>
           </div>
         ) : null}
 
         {/* DIRECTOR TAB */}
-        {rightTab === 'director' && timeline && timeline.aRollClips.length > 0 ? (
+        {activeTab === 'director' && timeline && timeline.aRollClips.length > 0 ? (
           <div className="space-y-3.5">
             {/* 1. AI Background Removal (macOS Settings Grouped Card) */}
             <div className="apple-card p-3 space-y-2.5">
@@ -989,7 +1038,7 @@ export const RightInspector: React.FC = () => {
         ) : null}
 
         {/* STICKERS TAB */}
-        {rightTab === 'stickers' && timeline && timeline.aRollClips.length > 0 ? (
+        {activeTab === 'stickers' && timeline && timeline.aRollClips.length > 0 ? (
           <div className="space-y-3">
             <div className="text-[11px] text-ink-secondary">
               คลิกเพื่อวางตรง Playhead ({formatTimecode(currentFrame, fps)}) พร้อมเสียง Pop อัตโนมัติ
@@ -1068,7 +1117,7 @@ export const RightInspector: React.FC = () => {
         ) : null}
 
         {/* SFX TAB */}
-        {rightTab === 'sfx' && timeline && timeline.aRollClips.length > 0 ? (
+        {activeTab === 'sfx' && timeline && timeline.aRollClips.length > 0 ? (
           <div className="space-y-3">
             <div className="text-[11px] text-ink-secondary">
               คลัง Sound Effect สำเร็จรูป (ใส่ตรง {formatTimecode(currentFrame, fps)})
@@ -1150,7 +1199,7 @@ export const RightInspector: React.FC = () => {
         ) : null}
 
         {/* CAPTIONS TAB */}
-        {rightTab === 'captions' && timeline && timeline.aRollClips.length > 0 ? (
+        {activeTab === 'captions' && timeline && timeline.aRollClips.length > 0 ? (
           <div className="space-y-3">
             {/* Open-Source ASR Attribution Pill */}
             <button

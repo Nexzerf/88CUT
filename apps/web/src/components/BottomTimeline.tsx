@@ -7,7 +7,7 @@ import { createEmptyTimeline } from '@/types/timeline';
 
 const LABEL_COL_WIDTH = 132;
 
-export const BottomTimeline: React.FC = () => {
+export const BottomTimeline: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const activeProject = useStudioStore(getActiveProject);
   const currentFrame = useStudioStore((s) => s.currentFrame);
   const timelineZoom = useStudioStore((s) => s.timelineZoom);
@@ -42,7 +42,7 @@ export const BottomTimeline: React.FC = () => {
   const totalFrames = Math.max(60, timeline.meta.durationInFrames + hookFrames + outroFrames);
   const totalSeconds = totalFrames / fps;
   const pxPerFrame = timelineZoom / fps;
-  const trackWidthPx = Math.max(760, Math.ceil(totalSeconds * timelineZoom) + 80);
+  const trackWidthPx = Math.max(640, Math.ceil(totalSeconds * timelineZoom) + 80);
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -68,15 +68,18 @@ export const BottomTimeline: React.FC = () => {
     setCurrentFrame(frame);
   };
 
-  const handleRulerMouseDown = (e: React.MouseEvent) => {
+  const handleRulerPointerDown = (e: React.PointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
     seekFromPointer(e.clientX);
-    const onMove = (ev: MouseEvent) => seekFromPointer(ev.clientX);
+    const onMove = (ev: PointerEvent) => seekFromPointer(ev.clientX);
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const tickStepSec = timelineZoom >= 64 ? 1 : timelineZoom >= 32 ? 2 : 5;
@@ -98,41 +101,41 @@ export const BottomTimeline: React.FC = () => {
     { key: 'a2', label: 'BGM', dot: 'bg-accent-blue/60' },
   ];
 
+  const labelColW = embedded ? 86 : LABEL_COL_WIDTH;
+
   return (
     <section
-      style={{ height }}
-      className="shrink-0 bg-panel border-t border-hairline flex flex-col select-none relative"
+      style={embedded ? undefined : { height }}
+      className={`${
+        embedded ? 'flex-1 h-full min-h-0' : 'shrink-0 border-t border-hairline'
+      } bg-panel flex flex-col select-none relative`}
     >
-      {/* Subtle Top Drag Handle */}
-      <div
-        onMouseDown={startResize}
-        title="Drag to resize timeline"
-        className="h-1 w-full cursor-ns-resize hover:bg-accent-blue/60 transition-colors absolute top-0 left-0 z-20"
-      />
+      {/* Subtle Top Drag Handle (Desktop only) */}
+      {!embedded ? (
+        <div
+          onMouseDown={startResize}
+          title="Drag to resize timeline"
+          className="h-1 w-full cursor-ns-resize hover:bg-accent-blue/60 transition-colors absolute top-0 left-0 z-20"
+        />
+      ) : null}
 
       {/* Apple Magnetic Timeline Header Bar */}
-      <div className="h-8 px-4 border-b border-hairline flex items-center justify-between text-[11px] text-ink-secondary">
-        <div className="flex items-center gap-3 tabular-nums">
-          <span className="font-mono font-medium text-ink-primary">
+      <div className="h-8 px-3 lg:px-4 border-b border-hairline flex items-center justify-between text-[11px] text-ink-secondary">
+        <div className="flex items-center gap-2 lg:gap-3 tabular-nums min-w-0">
+          <span className="font-mono font-medium text-ink-primary shrink-0">
             {formatTimecode(currentFrame, fps)}
           </span>
-          <span className="text-ink-muted">·</span>
-          <span>
-            {timeline.aRollClips.length} A-Roll · {timeline.bRollOverlays.length} B-Roll ·{' '}
-            {stickers.length} Stickers · {timeline.sfxEvents.length} SFX
+          <span className="truncate text-[10px] lg:text-[11px]">
+            {timeline.aRollClips.length} A · {timeline.bRollOverlays.length} B · {stickers.length} Stk ·{' '}
+            {timeline.sfxEvents.length} SFX
           </span>
           {timeline.bgmTrack?.bpm ? (
-            <span className="px-2 py-0.5 rounded-full bg-accent-blue/12 text-accent-blue text-[10px] font-medium">
-              {timeline.bgmTrack.bpm} BPM Grid
-            </span>
-          ) : null}
-          {timeline.meta.bgRemoval?.enabled ? (
-            <span className="px-2 py-0.5 rounded-full bg-accent-green/15 text-accent-green text-[10px] font-medium">
-              AI BG Cut
+            <span className="hidden sm:inline px-2 py-0.5 rounded-full bg-accent-blue/12 text-accent-blue text-[10px] font-medium shrink-0">
+              {timeline.bgmTrack.bpm} BPM
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setTimelineZoom(timelineZoom - 12)}
@@ -141,7 +144,7 @@ export const BottomTimeline: React.FC = () => {
           >
             <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
-          <span className="font-mono tabular-nums w-10 text-center text-[10px] text-ink-secondary">
+          <span className="font-mono tabular-nums w-9 text-center text-[10px] text-ink-secondary">
             {Math.round((timelineZoom / 48) * 100)}%
           </span>
           <button
@@ -158,31 +161,31 @@ export const BottomTimeline: React.FC = () => {
       {/* Multi-Track Canvas */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <div
-          style={{ width: LABEL_COL_WIDTH }}
+          style={{ width: labelColW }}
           className="shrink-0 bg-panel border-r border-hairline flex flex-col"
         >
-          <div className="h-6 border-b border-hairline px-3 flex items-center text-[10px] font-medium text-ink-muted">
-            Timeline
+          <div className="h-7 border-b border-hairline px-2.5 flex items-center text-[10px] font-medium text-ink-muted">
+            Tracks
           </div>
           <div className="flex-1 flex flex-col">
             {tracks.map((tr) => (
               <div
                 key={tr.key}
-                className="flex-1 px-3 border-b border-hairline/60 last:border-b-0 flex items-center gap-2 text-[11px] font-medium text-ink-secondary truncate"
+                className="flex-1 px-2.5 border-b border-hairline/60 last:border-b-0 flex items-center gap-1.5 text-[10px] lg:text-[11px] font-medium text-ink-secondary truncate"
               >
                 <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${tr.dot}`} />
-                <span>{tr.label}</span>
+                <span className="truncate">{tr.label}</span>
               </div>
             ))}
           </div>
         </div>
 
-        <div ref={scrollAreaRef} className="flex-1 overflow-x-auto overflow-y-hidden relative bg-canvas">
+        <div ref={scrollAreaRef} className="flex-1 overflow-x-auto overflow-y-hidden relative bg-canvas touch-scroll">
           <div style={{ width: trackWidthPx }} className="h-full flex flex-col relative">
-            {/* Timecode Ruler */}
+            {/* Touch-Friendly Timecode Ruler */}
             <div
-              onMouseDown={handleRulerMouseDown}
-              className="h-6 border-b border-hairline bg-panel/60 relative cursor-ew-resize"
+              onPointerDown={handleRulerPointerDown}
+              className="h-7 border-b border-hairline bg-panel/60 relative cursor-ew-resize touch-none"
             >
               {rulerTicks.map((sec) => (
                 <div

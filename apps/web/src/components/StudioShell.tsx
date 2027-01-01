@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect } from 'react';
+import { Film, Layers, SlidersHorizontal, Smile, Volume2 } from 'lucide-react';
 import { ensureVaultFontsLoaded } from '@/lib/fonts';
 import { runWebAutoEditPipeline } from '@/lib/web-auto-editor';
 import { exportTimelineInBrowser } from '@/lib/web-exporter';
@@ -13,13 +14,25 @@ import {
   loadStoredStyles,
   saveStoredProjects,
 } from '@/lib/web-storage';
-import { getActiveProject, useStudioStore } from '@/store/studio-store';
+import { getActiveProject, useStudioStore, type MobileStudioTab } from '@/store/studio-store';
 import { BottomTimeline } from './BottomTimeline';
 import { CenterStage } from './CenterStage';
 import { LeftPanel } from './LeftPanel';
 import { RightInspector } from './RightInspector';
 import { SettingsModal } from './SettingsModal';
 import { TopBar } from './TopBar';
+
+const MOBILE_TABS: Array<{
+  id: MobileStudioTab;
+  label: string;
+  Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+}> = [
+  { id: 'clips', label: 'Clips', Icon: Film },
+  { id: 'timeline', label: 'Timeline', Icon: SlidersHorizontal },
+  { id: 'director', label: 'Director', Icon: Layers },
+  { id: 'stickers', label: 'Stickers', Icon: Smile },
+  { id: 'audio', label: 'SFX & Sub', Icon: Volume2 },
+];
 
 export const StudioShell: React.FC = () => {
   const setInitialData = useStudioStore((s) => s.setInitialData);
@@ -29,13 +42,17 @@ export const StudioShell: React.FC = () => {
   const setRenderStatus = useStudioStore((s) => s.setRenderStatus);
   const setLastRenderOutput = useStudioStore((s) => s.setLastRenderOutput);
   const setCurrentFrame = useStudioStore((s) => s.setCurrentFrame);
+  const mobileTab = useStudioStore((s) => s.mobileTab);
+  const setMobileTab = useStudioStore((s) => s.setMobileTab);
+  const activeProject = useStudioStore(getActiveProject);
 
   const createProject = useCallback(() => {
     const count = useStudioStore.getState().projects.length + 1;
     const proj = createClientProject(`CAMT Cut ${String(count).padStart(2, '0')}`);
     upsertProject(proj, true);
     setActiveProjectId(proj.id);
-  }, [setActiveProjectId, upsertProject]);
+    setMobileTab('clips');
+  }, [setActiveProjectId, setMobileTab, upsertProject]);
 
   // Bootstrap projects, styles, built-in SFX/BGM assets, and settings entirely client-side (zero Vercel 500/EROFS!)
   useEffect(() => {
@@ -145,7 +162,7 @@ export const StudioShell: React.FC = () => {
         running: false,
         stage: 'Add Clips First',
         progress: 0,
-        error: 'กรุณาเพิ่มคลิปวิดีโออย่างน้อย 1 คลิปในแถบซ้ายก่อนกด Auto-Edit',
+        error: 'กรุณาเพิ่มคลิปวิดีโออย่างน้อย 1 คลิปในแถบ Clips ก่อนกด Auto-Edit',
       });
       return;
     }
@@ -222,6 +239,8 @@ export const StudioShell: React.FC = () => {
         srtUrl: out.srtUrl,
         driveUrl: null,
         fileName: out.videoFileName,
+        videoBlob: out.videoBlob,
+        mimeType: out.mimeType,
       });
       setRenderStatus({ running: false, stage: 'Done', progress: 100, error: null });
     } catch (err) {
@@ -234,19 +253,74 @@ export const StudioShell: React.FC = () => {
     }
   }, [setLastRenderOutput, setRenderStatus]);
 
+  const clipCount = activeProject?.media.length ?? 0;
+
   return (
-    <div className="h-screen w-screen overflow-hidden bg-canvas text-ink-primary flex flex-col">
+    <div className="h-[100dvh] w-screen overflow-hidden bg-canvas text-ink-primary flex flex-col">
       <TopBar onCreateProject={createProject} onStartRender={() => void handleStartRender()} />
 
-      {/* 3-Pane Studio Workspace */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <LeftPanel onRunAutoEdit={() => void handleRunAutoEdit()} />
-        <CenterStage />
-        <RightInspector />
+      {/* Desktop 3-Pane macOS Sequoia Studio Layout */}
+      <div className="hidden lg:flex flex-1 min-h-0 flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <LeftPanel onRunAutoEdit={() => void handleRunAutoEdit()} />
+          <CenterStage />
+          <RightInspector />
+        </div>
+        <BottomTimeline />
       </div>
 
-      {/* Multi-Track Beat-Grid Timeline */}
-      <BottomTimeline />
+      {/* Mobile & Tablet Apple iOS Vertical Pro Editor */}
+      <div className="flex lg:hidden flex-1 min-h-0 flex-col overflow-hidden">
+        {/* Live Preview Stage */}
+        <CenterStage mobileMode />
+
+        {/* Active Mobile Tool Sheet */}
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-panel border-t border-hairline">
+          {mobileTab === 'clips' ? (
+            <LeftPanel mobileMode onRunAutoEdit={() => void handleRunAutoEdit()} />
+          ) : null}
+          {mobileTab === 'timeline' ? <BottomTimeline embedded /> : null}
+          {mobileTab === 'director' ? (
+            <RightInspector mobileMode forcedTab="director" />
+          ) : null}
+          {mobileTab === 'stickers' ? (
+            <RightInspector mobileMode forcedTab="stickers" />
+          ) : null}
+          {mobileTab === 'audio' ? <RightInspector mobileMode forcedTab="audio" /> : null}
+        </div>
+
+        {/* Apple iOS Translucent Bottom Tab Bar */}
+        <nav
+          aria-label="Mobile Studio Navigation"
+          className="shrink-0 apple-glass border-t border-hairline pb-safe grid grid-cols-5 px-1 pt-1"
+        >
+          {MOBILE_TABS.map(({ id, label, Icon }) => {
+            const active = mobileTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMobileTab(id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
+                  active ? 'text-accent-blue' : 'text-ink-muted active:text-ink-primary'
+                }`}
+              >
+                <span className="relative">
+                  <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2 : 1.6} />
+                  {id === 'clips' && clipCount > 0 ? (
+                    <span className="absolute -top-1 -right-2.5 min-w-[14px] h-[14px] px-1 rounded-full bg-accent-blue text-white text-[9px] font-semibold flex items-center justify-center tabular-nums">
+                      {clipCount}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-[10px] font-medium leading-tight tracking-[-0.01em]">
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Settings Modal */}
       <SettingsModal />

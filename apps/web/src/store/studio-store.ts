@@ -53,7 +53,11 @@ export interface LastRenderOutput {
   srtUrl: string;
   driveUrl: string | null;
   fileName: string;
+  videoBlob?: Blob;
+  mimeType?: string;
 }
+
+export type MobileStudioTab = 'clips' | 'timeline' | 'director' | 'stickers' | 'audio';
 
 interface StudioStore {
   // Core domain state
@@ -82,6 +86,7 @@ interface StudioStore {
   leftTab: 'media' | 'styles' | 'vault';
   leftCollapsed: boolean;
   rightTab: 'captions' | 'director' | 'stickers' | 'sfx';
+  mobileTab: MobileStudioTab;
   queueDrawerOpen: boolean;
   settingsOpen: boolean;
   selectedItem: SelectedTimelineItem | null;
@@ -124,6 +129,7 @@ interface StudioStore {
   setLeftTab: (tab: 'media' | 'styles' | 'vault') => void;
   setLeftCollapsed: (v: boolean) => void;
   setRightTab: (tab: 'captions' | 'director' | 'stickers' | 'sfx') => void;
+  setMobileTab: (tab: MobileStudioTab) => void;
   setQueueDrawerOpen: (v: boolean) => void;
   setSettingsOpen: (v: boolean) => void;
   setSelectedItem: (item: SelectedTimelineItem | null) => void;
@@ -170,6 +176,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   leftTab: 'media',
   leftCollapsed: false,
   rightTab: 'director',
+  mobileTab: 'clips',
   queueDrawerOpen: false,
   settingsOpen: false,
   selectedItem: null,
@@ -326,6 +333,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   setLeftTab: (leftTab) => set({ leftTab }),
   setLeftCollapsed: (leftCollapsed) => set({ leftCollapsed }),
   setRightTab: (rightTab) => set({ rightTab }),
+  setMobileTab: (mobileTab) => set({ mobileTab }),
   setQueueDrawerOpen: (queueDrawerOpen) => set({ queueDrawerOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setSelectedItem: (selectedItem) => set({ selectedItem }),

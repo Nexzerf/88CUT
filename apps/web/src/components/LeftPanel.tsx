@@ -29,6 +29,7 @@ import type { AssetType, ProjectMediaItem } from '@/types/timeline';
 
 interface LeftPanelProps {
   onRunAutoEdit: () => void;
+  mobileMode?: boolean;
 }
 
 const MediaClipCard: React.FC<{
@@ -130,12 +131,13 @@ const MediaClipCard: React.FC<{
   );
 };
 
-export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
+export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit, mobileMode = false }) => {
   const leftTab = useStudioStore((s) => s.leftTab);
   const leftCollapsed = useStudioStore((s) => s.leftCollapsed);
   const activeProject = useStudioStore(getActiveProject);
   const styles = useStudioStore((s) => s.styles);
   const assets = useStudioStore((s) => s.assets);
+  const settings = useStudioStore((s) => s.settings);
   const autoEditStatus = useStudioStore((s) => s.autoEditStatus);
   const scriptDraft = useStudioStore((s) => s.scriptDraft);
 
@@ -143,6 +145,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
   const setLeftCollapsed = useStudioStore((s) => s.setLeftCollapsed);
   const upsertProject = useStudioStore((s) => s.upsertProject);
   const setAssets = useStudioStore((s) => s.setAssets);
+  const setSettings = useStudioStore((s) => s.setSettings);
   const mutateTimeline = useStudioStore((s) => s.mutateTimeline);
   const setScriptDraft = useStudioStore((s) => s.setScriptDraft);
 
@@ -155,7 +158,15 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
 
-  if (leftCollapsed) {
+  const currentAsr =
+    settings?.asrEngine === 'whisper-th-fast' ? 'whisper-th-fast' : 'openthaigpt-2.1';
+
+  function selectAsrEngine(engine: 'openthaigpt-2.1' | 'whisper-th-fast') {
+    if (!settings) return;
+    setSettings({ ...settings, asrEngine: engine });
+  }
+
+  if (leftCollapsed && !mobileMode) {
     return (
       <aside className="w-10 shrink-0 bg-panel border-r border-hairline flex flex-col items-center py-3">
         <button
@@ -357,9 +368,13 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
     vaultFilter === 'all' ? assets : assets.filter((a) => a.type === vaultFilter);
 
   return (
-    <aside className="w-[292px] shrink-0 bg-panel border-r border-hairline flex flex-col min-h-0 select-none">
+    <aside
+      className={`${
+        mobileMode ? 'w-full flex-1' : 'w-[292px] shrink-0 border-r border-hairline'
+      } bg-panel flex flex-col min-h-0 select-none`}
+    >
       {/* Header Segmented Control */}
-      <div className="h-12 px-3 border-b border-hairline flex items-center justify-between gap-2">
+      <div className="h-11 px-3 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
         <div className="flex-1 apple-segmented grid grid-cols-3">
           {(
             [
@@ -382,18 +397,20 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => setLeftCollapsed(true)}
-          title="Collapse Panel"
-          className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-ink-muted hover:text-ink-primary transition-colors"
-        >
-          <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
-        </button>
+        {!mobileMode ? (
+          <button
+            type="button"
+            onClick={() => setLeftCollapsed(true)}
+            title="Collapse Panel"
+            className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-ink-muted hover:text-ink-primary transition-colors"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
+          </button>
+        ) : null}
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+      <div className="flex-1 overflow-y-auto touch-scroll p-3.5 space-y-3">
         {/* MEDIA TAB */}
         {leftTab === 'media' ? (
           <>
@@ -403,9 +420,9 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                 e.preventDefault();
                 void handleMediaUpload(e.dataTransfer.files);
               }}
-              className="block rounded-xl border border-dashed border-hairline bg-elevated/50 hover:bg-elevated px-3.5 py-4 text-center cursor-pointer transition-all"
+              className="block rounded-xl border border-dashed border-hairline bg-elevated/50 hover:bg-elevated active:bg-hover px-3.5 py-3.5 text-center cursor-pointer transition-all"
             >
-              <div className="h-8 w-8 mx-auto mb-2 rounded-full bg-hover/80 flex items-center justify-center text-ink-secondary">
+              <div className="h-8 w-8 mx-auto mb-1.5 rounded-full bg-hover/80 flex items-center justify-center text-ink-secondary">
                 <Upload className="w-4 h-4" strokeWidth={1.6} />
               </div>
               <div className="text-[12px] font-semibold text-ink-primary">
@@ -413,10 +430,12 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                   ? 'กำลังนำเข้าคลิป...'
                   : mediaList.length > 0
                     ? 'เพิ่มคลิป A-Roll / B-Roll'
-                    : 'วางไฟล์วิดีโอทั้งหมดที่นี่'}
+                    : mobileMode
+                      ? 'เลือกคลิปจากเครื่อง หรือถ่ายทันที'
+                      : 'วางไฟล์วิดีโอทั้งหมดที่นี่'}
               </div>
               <div className="text-[11px] text-ink-muted mt-0.5">
-                ใส่ได้หลายไฟล์ · MP4, MOV, WebM
+                เลือกได้หลายคลิปพร้อมกัน · MP4, MOV, WebM
               </div>
               <input
                 ref={mediaInputRef}
@@ -449,10 +468,36 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                   </button>
                 </div>
 
+                {/* 1-Tap Urgent Shoot ASR Speed Switcher */}
+                <div className="apple-segmented grid grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => selectAsrEngine('openthaigpt-2.1')}
+                    className={`py-1 px-2 text-[10px] font-medium rounded-[7px] transition-all truncate ${
+                      currentAsr === 'openthaigpt-2.1'
+                        ? 'apple-segmented-active'
+                        : 'text-ink-secondary hover:text-ink-primary'
+                    }`}
+                  >
+                    OpenThai2.1 #1 (แม่นสุด)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectAsrEngine('whisper-th-fast')}
+                    className={`py-1 px-2 text-[10px] font-medium rounded-[7px] transition-all truncate ${
+                      currentAsr === 'whisper-th-fast'
+                        ? 'apple-segmented-active'
+                        : 'text-ink-secondary hover:text-ink-primary'
+                    }`}
+                  >
+                    Fast Mode (งานรีบไวสุด)
+                  </button>
+                </div>
+
                 {showScriptBox ? (
                   <div className="apple-card p-2.5 space-y-1.5">
                     <div className="text-[10px] font-medium text-ink-secondary">
-                      สคริปต์ซับไทย (1 บรรทัด = 1 ซับ · เว้นว่างเพื่อใช้ AI OpenThai2.1 ฟังเสียงอัตโนมัติ)
+                      สคริปต์ซับไทย (1 บรรทัด = 1 ซับ · เว้นว่างเพื่อใช้ AI ฟังเสียงอัตโนมัติ)
                     </div>
                     <textarea
                       value={scriptDraft}
@@ -478,7 +523,9 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                   </span>
                   <span className="text-[10px] text-white/80 flex items-center gap-1">
                     <Cpu className="w-2.5 h-2.5" strokeWidth={1.8} />
-                    OpenThai2.1 #1 VISAI · SFX · BGM · Stickers
+                    {currentAsr === 'whisper-th-fast'
+                      ? 'Whisper Fast · SFX · BGM · Stickers'
+                      : 'OpenThai2.1 #1 VISAI · SFX · BGM · Stickers'}
                   </span>
                 </button>
               </div>

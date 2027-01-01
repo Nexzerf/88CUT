@@ -235,3 +235,16 @@ input[type='range'].apple-slider::-moz-range-thumb {
 .animate-queue-pulse {
   animation: queuePulse 1.6s ease-in-out infinite;
 }
+
+/* iOS / Android Safe Area & Smooth Touch Scrolling */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.touch-scroll {
+  -webkit-overflow-scrolling: touch;
+}

@@ -111,20 +111,20 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
   }
 
   return (
-    <header className="h-[52px] shrink-0 apple-glass border-b border-hairline px-4 flex items-center justify-between gap-4 select-none z-20">
+    <header className="h-[48px] lg:h-[52px] shrink-0 apple-glass border-b border-hairline px-2.5 lg:px-4 flex items-center justify-between gap-2 lg:gap-4 select-none z-20 pt-safe">
       {/* Left: Apple-grade 88CUT Wordmark + Project Picker */}
-      <div className="flex items-center gap-3.5 min-w-0">
-        <div className="flex items-center gap-1 pr-3.5 border-r border-hairline">
-          <span className="text-[16px] font-bold tracking-[-0.03em] tabular-nums text-ink-primary">
+      <div className="flex items-center gap-2 lg:gap-3.5 min-w-0">
+        <div className="flex items-center gap-0.5 pr-2 lg:pr-3.5 border-r border-hairline shrink-0">
+          <span className="text-[15px] lg:text-[16px] font-bold tracking-[-0.03em] tabular-nums text-ink-primary">
             88
           </span>
-          <span className="text-[13px] font-semibold uppercase tracking-[0.09em] text-ink-secondary">
+          <span className="text-[12px] lg:text-[13px] font-semibold uppercase tracking-[0.09em] text-ink-secondary">
             CUT
           </span>
           <span className="ml-0.5 inline-block h-[6px] w-[6px] rounded-full bg-accent-blue" />
         </div>
 
-        <div className="relative flex items-center gap-1 min-w-0">
+        <div className="relative flex items-center gap-0.5 lg:gap-1 min-w-0">
           {editingName ? (
             <input
               autoFocus
@@ -138,7 +138,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
                   setEditingName(false);
                 }
               }}
-              className="h-8 w-52 px-2.5 rounded-lg bg-elevated border border-accent-blue text-[13px] font-medium text-ink-primary outline-none"
+              className="h-7 lg:h-8 w-36 lg:w-52 px-2 rounded-lg bg-elevated border border-accent-blue text-[12px] lg:text-[13px] font-medium text-ink-primary outline-none"
             />
           ) : (
             <button
@@ -146,7 +146,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
               onDoubleClick={() => setEditingName(true)}
               onClick={() => setProjectMenuOpen((o) => !o)}
               title="คลิกสลับโปรเจกต์ · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ"
-              className="h-8 px-2.5 rounded-lg hover:bg-hover/80 flex items-center gap-1.5 text-[13px] font-medium text-ink-primary max-w-[210px] transition-colors"
+              className="h-7 lg:h-8 px-2 rounded-lg hover:bg-hover/80 flex items-center gap-1 text-[12px] lg:text-[13px] font-medium text-ink-primary max-w-[120px] sm:max-w-[180px] lg:max-w-[210px] transition-colors"
             >
               <span className="truncate">{activeProject?.name ?? 'CAMT Cut 01'}</span>
               <ChevronDown className="w-3.5 h-3.5 text-ink-muted shrink-0" strokeWidth={1.75} />
@@ -157,7 +157,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
             type="button"
             onClick={onCreateProject}
             title="New Project"
-            className="h-8 w-8 rounded-lg hover:bg-hover/80 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
+            className="hidden sm:flex h-8 w-8 rounded-lg hover:bg-hover/80 items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
           >
             <Plus className="w-4 h-4" strokeWidth={1.6} />
           </button>
@@ -165,19 +165,31 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
           {projectMenuOpen ? (
             <>
               <div className="fixed inset-0 z-30" onClick={() => setProjectMenuOpen(false)} />
-              <div className="absolute left-0 top-10 z-40 w-64 rounded-xl apple-glass border border-hairline shadow-[0_18px_48px_rgba(0,0,0,0.55)] py-1.5">
+              <div className="absolute left-0 top-9 lg:top-10 z-40 w-64 rounded-xl apple-glass border border-hairline shadow-[0_18px_48px_rgba(0,0,0,0.55)] py-1.5">
                 <div className="px-3 py-1.5 text-[11px] font-medium text-ink-muted flex items-center justify-between">
                   <span>Projects</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProjectMenuOpen(false);
-                      setEditingName(true);
-                    }}
-                    className="text-accent-blue hover:underline font-medium"
-                  >
-                    Rename
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProjectMenuOpen(false);
+                        onCreateProject();
+                      }}
+                      className="text-accent-blue hover:underline font-medium"
+                    >
+                      + New
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProjectMenuOpen(false);
+                        setEditingName(true);
+                      }}
+                      className="text-accent-blue hover:underline font-medium"
+                    >
+                      Rename
+                    </button>
+                  </div>
                 </div>
                 <div className="max-h-60 overflow-y-auto px-1">
                   {projects.map((p) => (
@@ -211,7 +223,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
         </div>
       </div>
 
-      {/* Center: macOS Unified Controls (Aspect Ratio · Style · Open-Source ASR Pill) */}
+      {/* Center: macOS Unified Controls (Desktop) */}
       <div className="hidden lg:flex items-center gap-2.5">
         <div className="apple-segmented flex items-center">
           {(['9:16', '16:9'] as const).map((ratio) => (
@@ -255,13 +267,25 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
         </button>
       </div>
 
-      {/* Right: Share · Theme · Settings · Export Video */}
-      <div className="flex items-center gap-2">
+      {/* Right: Mobile Aspect Pill + Share · Theme · Settings · Export */}
+      <div className="flex items-center gap-1 lg:gap-2 shrink-0">
+        {/* Quick 9:16 / 16:9 tap pill on mobile */}
+        <button
+          type="button"
+          onClick={() =>
+            handleAspectRatioChange((activeProject?.aspectRatio ?? '9:16') === '9:16' ? '16:9' : '9:16')
+          }
+          className="lg:hidden h-7 px-2 rounded-lg apple-btn-secondary text-[10px] font-semibold tabular-nums text-ink-secondary"
+          title="Switch 9:16 / 16:9"
+        >
+          {activeProject?.aspectRatio ?? '9:16'}
+        </button>
+
         <button
           type="button"
           onClick={() => void handleCopyShareLink()}
           title="คัดลอกลิงก์เว็บส่งให้เพื่อนใช้งาน"
-          className="h-8 px-3 rounded-lg apple-btn-secondary text-[12px] font-medium flex items-center gap-1.5 text-ink-secondary hover:text-ink-primary"
+          className="hidden sm:flex h-8 px-3 rounded-lg apple-btn-secondary text-[12px] font-medium items-center gap-1.5 text-ink-secondary hover:text-ink-primary"
         >
           {copiedLink ? (
             <>
@@ -271,7 +295,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
           ) : (
             <>
               <Link2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-              <span className="hidden sm:inline">Share</span>
+              <span className="hidden md:inline">Share</span>
             </>
           )}
         </button>
@@ -280,7 +304,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
           type="button"
           onClick={toggleTheme}
           title="Switch Dark / Light Appearance"
-          className="h-8 w-8 rounded-lg hover:bg-hover/80 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
+          className="hidden sm:flex h-8 w-8 rounded-lg hover:bg-hover/80 items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
         >
           {theme === 'dark' ? (
             <Sun className="w-4 h-4" strokeWidth={1.6} />
@@ -292,8 +316,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          title="ASR Model & Studio Settings"
-          className="h-8 w-8 rounded-lg hover:bg-hover/80 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
+          title="Open-Source ASR & Studio Settings"
+          className="h-7 w-7 lg:h-8 lg:w-8 rounded-lg hover:bg-hover/80 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
         >
           <Settings className="w-4 h-4" strokeWidth={1.6} />
         </button>
@@ -302,11 +326,11 @@ export const TopBar: React.FC<TopBarProps> = ({ onCreateProject, onStartRender }
           type="button"
           onClick={onStartRender}
           disabled={renderStatus.running || !activeProject?.timeline}
-          className="h-8 px-3.5 rounded-lg apple-btn-primary disabled:opacity-40 text-[12px] font-semibold flex items-center gap-1.5"
+          className="h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg apple-btn-primary disabled:opacity-40 text-[11px] lg:text-[12px] font-semibold flex items-center gap-1.5"
         >
           <Download className="w-3.5 h-3.5" strokeWidth={1.8} />
           <span className="tabular-nums">
-            {renderStatus.running ? `Exporting ${renderStatus.progress}%` : 'Export Video'}
+            {renderStatus.running ? `${renderStatus.progress}%` : 'Export'}
           </span>
         </button>
       </div>

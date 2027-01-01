@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   Redo2,
+  Share2,
   SkipBack,
   SkipForward,
   Undo2,
@@ -18,7 +19,7 @@ import { MainComposition, type MainCompositionProps } from '@/remotion/MainCompo
 import { formatTimecode, getActiveProject, useStudioStore } from '@/store/studio-store';
 import { createEmptyTimeline } from '@/types/timeline';
 
-export const CenterStage: React.FC = () => {
+export const CenterStage: React.FC<{ mobileMode?: boolean }> = ({ mobileMode = false }) => {
   const playerRef = useRef<PlayerRef>(null);
   const activeProject = useStudioStore(getActiveProject);
   const currentFrame = useStudioStore((s) => s.currentFrame);
@@ -119,15 +120,34 @@ export const CenterStage: React.FC = () => {
       ? renderStatus
       : null;
 
+  const handleNativeShare = async () => {
+    if (!lastRenderOutput?.videoBlob) return;
+    try {
+      const file = new File([lastRenderOutput.videoBlob], lastRenderOutput.fileName, {
+        type: lastRenderOutput.mimeType || 'video/mp4',
+      });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: lastRenderOutput.fileName,
+        });
+      }
+    } catch {
+      // user cancelled share sheet
+    }
+  };
+
   return (
     <section
-      className="flex-1 min-w-0 flex flex-col min-h-0 relative"
+      className={`${
+        mobileMode ? 'h-[39dvh] min-h-[215px] max-h-[360px] shrink-0' : 'flex-1 min-h-0'
+      } min-w-0 flex flex-col relative`}
       style={{ backgroundColor: 'var(--bg-stage)' }}
     >
       {/* Floating Apple HUD Progress Pill */}
       {activeBanner ? (
-        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 w-[min(460px,92%)] rounded-2xl apple-glass border border-hairline px-4 py-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
-          <div className="flex items-center justify-between gap-3 text-[12px]">
+        <div className="absolute top-2.5 lg:top-3.5 left-1/2 -translate-x-1/2 z-20 w-[min(460px,92%)] rounded-2xl apple-glass border border-hairline px-3.5 py-2 shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
+          <div className="flex items-center justify-between gap-3 text-[11px] lg:text-[12px]">
             <div className="flex items-center gap-2 min-w-0">
               <span className="h-2 w-2 rounded-full bg-accent-blue animate-queue-pulse shrink-0" />
               <span className="font-semibold text-ink-primary truncate">{activeBanner.stage}</span>
@@ -137,11 +157,11 @@ export const CenterStage: React.FC = () => {
             </span>
           </div>
           {activeBanner.detail ? (
-            <div className="text-[11px] text-ink-secondary truncate mt-0.5">
+            <div className="text-[10px] lg:text-[11px] text-ink-secondary truncate mt-0.5">
               {activeBanner.detail}
             </div>
           ) : null}
-          <div className="mt-2 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+          <div className="mt-1.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
             <div
               className="h-full rounded-full bg-accent-blue transition-all duration-200"
               style={{ width: `${activeBanner.progress}%` }}
@@ -152,30 +172,39 @@ export const CenterStage: React.FC = () => {
 
       {/* Floating Error Notice */}
       {!activeBanner && (autoEditStatus.error || renderStatus.error) ? (
-        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 max-w-[90%] rounded-full bg-accent-red/15 backdrop-blur-xl border border-accent-red/35 px-4 py-1.5 text-[12px] text-accent-red font-medium shadow-lg">
+        <div className="absolute top-2.5 lg:top-3.5 left-1/2 -translate-x-1/2 z-20 max-w-[92%] rounded-full bg-accent-red/15 backdrop-blur-xl border border-accent-red/35 px-3.5 py-1.5 text-[11px] lg:text-[12px] text-accent-red font-medium shadow-lg truncate">
           {autoEditStatus.error || renderStatus.error}
         </div>
       ) : null}
 
-      {/* Floating Export Complete Toast */}
+      {/* Floating Export Complete Toast (with Native iOS/Android Share & Save to Photos!) */}
       {!activeBanner && lastRenderOutput ? (
-        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 rounded-full apple-glass border border-accent-green/40 px-4 py-1.5 text-[12px] flex items-center gap-3 shadow-[0_12px_36px_rgba(0,0,0,0.45)]">
-          <div className="flex items-center gap-1.5 text-accent-green font-medium">
+        <div className="absolute top-2.5 lg:top-3.5 left-1/2 -translate-x-1/2 z-20 max-w-[94%] rounded-full apple-glass border border-accent-green/40 px-3 py-1.5 text-[11px] lg:text-[12px] flex items-center gap-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.45)]">
+          <div className="flex items-center gap-1.5 text-accent-green font-medium min-w-0">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
-            <span className="truncate max-w-[200px]">{lastRenderOutput.fileName}</span>
+            <span className="truncate max-w-[110px] sm:max-w-[180px]">{lastRenderOutput.fileName}</span>
           </div>
-          <div className="h-3.5 w-[1px] bg-hairline" />
+          <div className="h-3.5 w-[1px] bg-hairline shrink-0" />
+          {lastRenderOutput.videoBlob && typeof navigator !== 'undefined' && 'share' in navigator ? (
+            <button
+              type="button"
+              onClick={() => void handleNativeShare()}
+              className="text-accent-blue hover:underline flex items-center gap-1 text-[11px] font-semibold shrink-0"
+            >
+              <Share2 className="w-3 h-3" strokeWidth={1.8} /> Share/Save
+            </button>
+          ) : null}
           <a
             href={lastRenderOutput.mp4Url}
             download={lastRenderOutput.fileName}
-            className="text-ink-primary hover:text-accent-blue flex items-center gap-1 text-[11px] font-medium transition-colors"
+            className="text-ink-primary hover:text-accent-blue flex items-center gap-1 text-[11px] font-medium transition-colors shrink-0"
           >
             <Download className="w-3 h-3" strokeWidth={1.7} /> Video
           </a>
           <a
             href={lastRenderOutput.srtUrl}
             download={lastRenderOutput.fileName.replace(/\.(mp4|webm)$/i, '.srt')}
-            className="text-ink-primary hover:text-accent-blue flex items-center gap-1 text-[11px] font-medium transition-colors"
+            className="text-ink-primary hover:text-accent-blue flex items-center gap-1 text-[11px] font-medium transition-colors shrink-0"
           >
             <Download className="w-3 h-3" strokeWidth={1.7} /> SRT
           </a>
@@ -183,9 +212,13 @@ export const CenterStage: React.FC = () => {
       ) : null}
 
       {/* Frameless Apple Cinema Stage */}
-      <div className="flex-1 min-h-0 flex items-center justify-center px-6 pt-5 pb-3 overflow-hidden">
+      <div
+        className={`flex-1 min-h-0 flex items-center justify-center overflow-hidden ${
+          mobileMode ? 'px-3 pt-2 pb-1' : 'px-6 pt-5 pb-3'
+        }`}
+      >
         <div
-          className="relative flex items-center justify-center rounded-2xl overflow-hidden bg-black"
+          className="relative flex items-center justify-center rounded-xl lg:rounded-2xl overflow-hidden bg-black"
           style={{
             aspectRatio: `${timeline.meta.width} / ${timeline.meta.height}`,
             height: isVertical ? '100%' : 'auto',
@@ -193,7 +226,7 @@ export const CenterStage: React.FC = () => {
             maxHeight: '100%',
             maxWidth: '100%',
             boxShadow:
-              '0 24px 72px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.09)',
+              '0 18px 56px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.09)',
           }}
         >
           <Player
@@ -215,15 +248,19 @@ export const CenterStage: React.FC = () => {
       </div>
 
       {/* Floating Apple Glass Transport Capsule */}
-      <div className="shrink-0 px-5 pb-3.5 pt-1 flex items-center justify-center select-none">
-        <div className="h-11 px-3 rounded-full apple-glass border border-hairline shadow-[0_8px_28px_rgba(0,0,0,0.4)] flex items-center gap-3">
+      <div
+        className={`shrink-0 flex items-center justify-center select-none ${
+          mobileMode ? 'px-2 pb-2 pt-0.5' : 'px-5 pb-3.5 pt-1'
+        }`}
+      >
+        <div className="h-9 lg:h-11 px-2 lg:px-3 rounded-full apple-glass border border-hairline shadow-[0_8px_28px_rgba(0,0,0,0.4)] flex items-center gap-2 lg:gap-3">
           {/* Undo / Redo */}
-          <div className="flex items-center gap-0.5 pr-2 border-r border-hairline">
+          <div className="flex items-center gap-0.5 pr-1.5 lg:pr-2 border-r border-hairline">
             <button
               type="button"
               onClick={undo}
               disabled={pastCount === 0}
-              title="Undo (Cmd/Ctrl+Z)"
+              title="Undo"
               className="h-7 w-7 rounded-full hover:bg-hover/80 disabled:opacity-25 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
             >
               <Undo2 className="w-3.5 h-3.5" strokeWidth={1.6} />
@@ -232,7 +269,7 @@ export const CenterStage: React.FC = () => {
               type="button"
               onClick={redo}
               disabled={futureCount === 0}
-              title="Redo (Cmd/Ctrl+Shift+Z)"
+              title="Redo"
               className="h-7 w-7 rounded-full hover:bg-hover/80 disabled:opacity-25 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
             >
               <Redo2 className="w-3.5 h-3.5" strokeWidth={1.6} />
@@ -240,20 +277,20 @@ export const CenterStage: React.FC = () => {
           </div>
 
           {/* Core Playback Controls */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 lg:gap-1.5">
             <button
               type="button"
               onClick={() => setCurrentFrame(Math.max(0, currentFrame - 1))}
-              title="Previous Frame (←)"
-              className="h-7 w-7 rounded-full hover:bg-hover/80 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
+              title="Previous Frame"
+              className="hidden sm:flex h-7 w-7 rounded-full hover:bg-hover/80 items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
             >
               <SkipBack className="w-3.5 h-3.5" strokeWidth={1.6} />
             </button>
             <button
               type="button"
               onClick={() => setIsPlaying(!isPlaying)}
-              title="Play / Pause (Space)"
-              className="h-8 w-8 rounded-full bg-ink-primary text-canvas hover:opacity-90 active:scale-95 flex items-center justify-center transition-all shadow-sm"
+              title="Play / Pause"
+              className="h-7 w-7 lg:h-8 lg:w-8 rounded-full bg-ink-primary text-canvas hover:opacity-90 active:scale-95 flex items-center justify-center transition-all shadow-sm"
             >
               {isPlaying ? (
                 <Pause className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
@@ -264,50 +301,47 @@ export const CenterStage: React.FC = () => {
             <button
               type="button"
               onClick={() => setCurrentFrame(Math.min(totalDurationInFrames - 1, currentFrame + 1))}
-              title="Next Frame (→)"
-              className="h-7 w-7 rounded-full hover:bg-hover/80 flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
+              title="Next Frame"
+              className="hidden sm:flex h-7 w-7 rounded-full hover:bg-hover/80 items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
             >
               <SkipForward className="w-3.5 h-3.5" strokeWidth={1.6} />
             </button>
           </div>
 
           {/* Precision Tabular Timecode */}
-          <div className="px-2.5 py-1 rounded-full bg-black/25 border border-hairline font-mono text-[11px] tabular-nums text-ink-primary flex items-center gap-1.5">
+          <div className="px-2 lg:px-2.5 py-0.5 lg:py-1 rounded-full bg-black/25 border border-hairline font-mono text-[10px] lg:text-[11px] tabular-nums text-ink-primary flex items-center gap-1">
             <span>{formatTimecode(currentFrame, fps)}</span>
             <span className="text-ink-muted">/</span>
             <span className="text-ink-secondary">{formatTimecode(totalDurationInFrames, fps)}</span>
-            {playbackRate !== 1 ? (
-              <span className="ml-1 text-accent-blue font-semibold">{playbackRate}x</span>
-            ) : null}
           </div>
 
           {/* Viewport Guides */}
-          <div className="flex items-center gap-1 pl-2 border-l border-hairline">
+          <div className="flex items-center gap-0.5 pl-1.5 lg:pl-2 border-l border-hairline">
             <button
               type="button"
               onClick={() => setShowSafeZone(!showSafeZone)}
               title="TikTok / Reels Safe Zone"
-              className={`h-7 px-2.5 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
+              className={`h-7 px-2 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
                 showSafeZone
                   ? 'bg-accent-amber/20 text-accent-amber'
                   : 'text-ink-secondary hover:text-ink-primary hover:bg-hover/80'
               }`}
             >
               <Frame className="w-3.5 h-3.5" strokeWidth={1.6} />
-              <span className="hidden sm:inline">Safe Zone</span>
+              <span className="hidden md:inline">Safe Zone</span>
             </button>
             <button
               type="button"
               onClick={() => setPreviewLut(!previewLut)}
               title="LUT Preview"
-              className={`h-7 px-2.5 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
+              className={`hidden sm:flex h-7 px-2 rounded-full text-[11px] font-medium items-center gap-1 transition-colors ${
                 previewLut && timeline.meta.lutPath
                   ? 'bg-accent-blue/20 text-accent-blue'
                   : 'text-ink-secondary hover:text-ink-primary hover:bg-hover/80'
               }`}
             >
               <Palette className="w-3.5 h-3.5" strokeWidth={1.6} />
-              <span className="hidden sm:inline">LUT</span>
+              <span className="hidden md:inline">LUT</span>
             </button>
           </div>
         </div>

@@ -15,6 +15,7 @@ export interface WebExportResult {
   videoFileName: string;
   srtFileName: string;
   mimeType: string;
+  videoBlob: Blob;
 }
 
 function formatSrtTime(sec: number): string {
@@ -747,5 +748,6 @@ export async function exportTimelineInBrowser(params: {
     videoFileName,
     srtFileName,
     mimeType,
+    videoBlob,
   };
 }
