@@ -36,8 +36,8 @@ const OutroCardContent: React.FC<{
       <Img
         src={imageSrc}
         style={{
-          width: '100%',
-          height: '100%',
+          width: '58%',
+          maxHeight: '42%',
           objectFit: 'contain',
           transform: `scale(${scale.toFixed(4)})`,
         }}

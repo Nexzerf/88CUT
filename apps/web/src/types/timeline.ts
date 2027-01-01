@@ -216,7 +216,7 @@ export type HookIntro = z.infer<typeof HookIntroSchema>;
 export const OutroCardSchema = z.object({
   enabled: z.boolean().default(false),
   durationFrames: z.number().int().min(15).max(150).default(45),
-  imageSrc: z.string().default('/brand/camt-outro.png'),
+  imageSrc: z.string().default('/brand/camt-logo.png'),
 });
 export type OutroCard = z.infer<typeof OutroCardSchema>;
 

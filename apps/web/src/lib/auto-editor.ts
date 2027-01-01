@@ -676,7 +676,7 @@ export async function runAutoEditPipeline(
     const outroCard = {
       enabled: Boolean(style.outroEnabled),
       durationFrames: 45,
-      imageSrc: '/brand/camt-outro.png',
+      imageSrc: '/brand/camt-logo.png',
     };
 
     // Validate LUT path from Vault

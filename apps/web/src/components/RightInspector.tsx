@@ -637,7 +637,7 @@ export const RightInspector: React.FC = () => {
                     outroCard: {
                       enabled: !(tl.outroCard?.enabled ?? false),
                       durationFrames: tl.outroCard?.durationFrames ?? 45,
-                      imageSrc: tl.outroCard?.imageSrc ?? '/brand/camt-outro.png',
+                      imageSrc: tl.outroCard?.imageSrc ?? '/brand/camt-logo.png',
                     },
                   }))
                 }
