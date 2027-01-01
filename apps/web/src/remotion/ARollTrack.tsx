@@ -1,10 +1,11 @@
 import React from 'react';
-import { AbsoluteFill, Audio, Sequence, Video, useCurrentFrame, useVideoConfig } from 'remotion';
-import { computeTransition, computeZoom, getHookFrames } from '@/lib/timeline-math';
-import { SPLIT_SPEAKER_Y, SPLIT_TOP_RATIO, splitOpenAt } from '@/lib/broll-layout';
-import { interpolateFaceCenterX } from '@/lib/face-track';
-import type { ARollClip, BRollOverlay, BackgroundRemovalConfig, HookIntro } from '@/types/timeline';
-import { BgRemovedVideo } from './BgRemovedVideo';
+import { AbsoluteFill, Audio, Sequence, useCurrentFrame, useVideoConfig } from 'remotion';
+import { SPLIT_TOP_RATIO, splitOpenAt } from '@/lib/broll-layout';
+import { speakerView } from '@/lib/camera';
+import { gradeSettingsFor } from '@/lib/color-grade';
+import { computeTransition, getHookFrames } from '@/lib/timeline-math';
+import type { ARollClip, BRollOverlay, TimelineJSON } from '@/types/timeline';
+import { StageVideo } from './StageVideo';
 import { transitionCss } from './transition-css';
 
 /** Start loading the next clip a second early so a cut never flashes black. */
@@ -17,20 +18,18 @@ const ARollClipItem: React.FC<{
   /** Keeps playing (silently) under the next clip while that one fades in. */
   tailFrames?: number;
   previewLutFilter?: string;
-  bgRemoval?: BackgroundRemovalConfig;
-}> = ({ clip, overlays, tailFrames = 0, previewLutFilter, bgRemoval }) => {
+  timeline: TimelineJSON;
+}> = ({ clip, overlays, tailFrames = 0, previewLutFilter, timeline }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const zoom = computeZoom(clip.zoomKeyframe, frame, clip.durationInFrames);
-  const centerX = interpolateFaceCenterX(clip.faceTrackKeyframes, frame);
   const tr = computeTransition(clip.transitionIn, frame, fps, 'base');
 
   const startFrom = Math.max(0, Math.round(clip.sourceStartSec * fps));
   const endAt = startFrom + clip.durationInFrames + tailFrames + 2;
+  const cleanVoice = timeline.meta.cleanVoice !== false ? clip.audioSrc : undefined;
   const volume = (f: number) => (f < clip.durationInFrames ? 1 : 0);
   const open = splitOpenAt(overlays, clip.timelineStartFrame + frame, fps);
-  const centerY = 50 + (SPLIT_SPEAKER_Y - 50) * open;
 
   return (
     <AbsoluteFill
@@ -41,35 +40,20 @@ const ARollClipItem: React.FC<{
       }}
     >
       <AbsoluteFill style={{ ...transitionCss(tr), overflow: 'hidden' }}>
-        {bgRemoval?.enabled ? (
-          <>
-            <BgRemovedVideo
-              src={clip.src}
-              startFromSec={clip.sourceStartSec}
-              centerXPercent={centerX}
-              zoomScale={zoom}
-              config={bgRemoval}
-              filter={previewLutFilter}
-            />
-            <Audio src={clip.src} startFrom={startFrom} endAt={endAt} volume={volume} />
-          </>
-        ) : (
-          <Video
-            src={clip.src}
-            startFrom={startFrom}
-            endAt={endAt}
-            volume={volume}
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              objectPosition: `${centerX.toFixed(2)}% ${centerY.toFixed(2)}%`,
-              transform: `scale(${zoom.toFixed(4)})`,
-              transformOrigin: `${centerX.toFixed(2)}% 45%`,
-              filter: previewLutFilter,
-            }}
-          />
-        )}
+        <StageVideo
+          src={clip.src}
+          startFrom={startFrom}
+          endAt={endAt}
+          volume={cleanVoice ? 0 : volume}
+          view={speakerView(clip, frame)}
+          grade={gradeSettingsFor(timeline, clip.grade, clip.timelineStartFrame + frame)}
+          heightRatio={1 - open * SPLIT_TOP_RATIO}
+          bgRemoval={timeline.meta.bgRemoval}
+          filter={previewLutFilter}
+        />
+        {cleanVoice ? (
+          <Audio src={cleanVoice} startFrom={startFrom} endAt={endAt} volume={volume} />
+        ) : null}
       </AbsoluteFill>
       {tr.flash > 0.01 ? (
         <AbsoluteFill style={{ backgroundColor: '#FFF3E8', opacity: tr.flash }} />
@@ -78,13 +62,11 @@ const ARollClipItem: React.FC<{
   );
 };
 
-export const ARollTrack: React.FC<{
-  clips: ARollClip[];
-  overlays: BRollOverlay[];
-  hookIntro: HookIntro | null;
-  previewLutFilter?: string;
-  bgRemoval?: BackgroundRemovalConfig;
-}> = ({ clips, overlays, hookIntro, previewLutFilter, bgRemoval }) => {
+export const ARollTrack: React.FC<{ timeline: TimelineJSON; previewLutFilter?: string }> = ({
+  timeline,
+  previewLutFilter,
+}) => {
+  const { aRollClips: clips, bRollOverlays: overlays, hookIntro } = timeline;
   const { fps } = useVideoConfig();
   const hookFrames = getHookFrames(hookIntro, fps);
   const hookSrc =
@@ -108,7 +90,7 @@ export const ARollTrack: React.FC<{
             }}
             overlays={NO_OVERLAYS}
             previewLutFilter={previewLutFilter}
-            bgRemoval={bgRemoval}
+            timeline={timeline}
           />
         </Sequence>
       ) : null}
@@ -131,7 +113,7 @@ export const ARollTrack: React.FC<{
               overlays={overlays}
               tailFrames={tail}
               previewLutFilter={previewLutFilter}
-              bgRemoval={bgRemoval}
+              timeline={timeline}
             />
           </Sequence>
         );

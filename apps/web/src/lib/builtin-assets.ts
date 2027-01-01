@@ -1,4 +1,5 @@
 import type { AssetItem } from '@/types/timeline';
+import PACK_JSON from './sfx-pack.json';
 
 export interface BuiltinVaultAsset extends AssetItem {
   url: string;
@@ -14,96 +15,82 @@ function makeBeatGrid(bpm: number, durationSec: number): number[] {
   return beats;
 }
 
-export const BUILTIN_SFX_ASSETS: BuiltinVaultAsset[] = [
-  {
-    id: 'builtin-sfx-whoosh',
+export const SFX_CATEGORIES: Record<string, string> = {
+  numdays: 'NUMDAYS',
+  whoosh: 'วูช · เปลี่ยนฉาก',
+  pop: 'ป๊อป · คลิก',
+  right: 'ถูก · ผิด · ติ๊ง',
+  hit: 'กระแทก · ตบมุก',
+  funny: 'ตลก · เสียงคน',
+  drama: 'ลุ้น · ดราม่า',
+  game: 'เกม · มีม',
+  glitch: 'กลิตช์',
+};
+
+interface PackSound {
+  id: number;
+  name: string;
+  sec: number;
+  /** Loudest moment; it should land on the cut or the word. */
+  hit: number;
+  /** Loudness of the loud part, in dBFS. */
+  db: number;
+  cat: string;
+}
+
+const PACK = PACK_JSON as PackSound[];
+
+/** The team's own sound-effect pack (every file of it). */
+export const BUILTIN_SFX_ASSETS: BuiltinVaultAsset[] = PACK.map((s) => {
+  const url = `/audio/sfx/pack/${String(s.id).padStart(3, '0')}.mp3`;
+  return {
+    id: `sfx-pack-${s.id}`,
     type: 'sfx',
-    name: 'Whoosh Fast',
-    filePath: '/audio/sfx/whoosh-fast.mp3',
-    url: '/audio/sfx/whoosh-fast.mp3',
-    durationSec: 0.42,
-    tags: ['transition', 'whoosh', 'cut', 'whip-pan'],
-    mood: 'energetic',
+    name: s.name,
+    filePath: url,
+    url,
+    durationSec: s.sec,
+    tags: [s.cat],
     builtin: true,
-  },
-  {
-    id: 'builtin-sfx-swipe',
-    type: 'sfx',
-    name: 'Swipe Soft',
-    filePath: '/audio/sfx/swipe-soft.mp3',
-    url: '/audio/sfx/swipe-soft.mp3',
-    durationSec: 0.28,
-    tags: ['transition', 'swipe', 'broll', 'slide-up', 'wipe-left'],
-    mood: 'clean',
-    builtin: true,
-  },
-  {
-    id: 'builtin-sfx-pop',
-    type: 'sfx',
-    name: 'Pop Bubble',
-    filePath: '/audio/sfx/pop-bubble.mp3',
-    url: '/audio/sfx/pop-bubble.mp3',
-    durationSec: 0.14,
-    tags: ['sticker', 'emoji', 'pop', 'caption'],
-    mood: 'playful',
-    builtin: true,
-  },
-  {
-    id: 'builtin-sfx-ding',
-    type: 'sfx',
-    name: 'Ding Chime',
-    filePath: '/audio/sfx/ding-chime.mp3',
-    url: '/audio/sfx/ding-chime.mp3',
-    durationSec: 0.55,
-    tags: ['highlight', 'pill', 'tip', 'chime'],
-    mood: 'bright',
-    builtin: true,
-  },
-  {
-    id: 'builtin-sfx-shutter',
-    type: 'sfx',
-    name: 'Camera Shutter',
-    filePath: '/audio/sfx/camera-shutter.mp3',
-    url: '/audio/sfx/camera-shutter.mp3',
-    durationSec: 0.2,
-    tags: ['flash', 'photo', 'light-leak'],
-    mood: 'crisp',
-    builtin: true,
-  },
-  {
-    id: 'builtin-sfx-riser',
-    type: 'sfx',
-    name: 'Hook Riser + Hit',
-    filePath: '/audio/sfx/riser-hook.mp3',
-    url: '/audio/sfx/riser-hook.mp3',
-    durationSec: 0.85,
-    tags: ['hook', 'intro', 'riser'],
-    mood: 'dramatic',
-    builtin: true,
-  },
-  {
-    id: 'builtin-sfx-impact',
-    type: 'sfx',
-    name: 'Sub Impact',
-    filePath: '/audio/sfx/impact-sub.mp3',
-    url: '/audio/sfx/impact-sub.mp3',
-    durationSec: 0.36,
-    tags: ['zoom-blur', 'glitch', 'punch', 'impact'],
-    mood: 'bold',
-    builtin: true,
-  },
-  {
-    id: 'builtin-sfx-outro',
-    type: 'sfx',
-    name: 'Outro Sparkle',
-    filePath: '/audio/sfx/outro-sparkle.mp3',
-    url: '/audio/sfx/outro-sparkle.mp3',
-    durationSec: 1.1,
-    tags: ['outro', 'logo', 'ending'],
-    mood: 'warm',
-    builtin: true,
-  },
-];
+  };
+});
+
+/**
+ * Which sound the editor uses where. The numbered ones are the sounds heard in the
+ * finished CAMT clips; joke and meme sounds are only ever added by hand.
+ * `level` is how loud the hit should be in the mix, in dBFS.
+ */
+const CUES = {
+  opening: { names: ['NUMDAYS 58'], level: -15 },
+  transition: { names: ['NUMDAYS 58', 'Whoosh 4', 'Whoosh 5'], level: -18 },
+  zoom: { names: ['NUMDAYS 48', 'NUMDAYS 40'], level: -21 },
+  chapter: { names: ['NUMDAYS 42'], level: -20 },
+  text: { names: ['NUMDAYS 53'], level: -20 },
+  click: { names: ['NUMDAYS 52'], level: -28 },
+  broll: { names: ['NUMDAYS 37', 'Whoosh 5'], level: -21 },
+  warning: { names: ['Duck'], level: -21 },
+  outro: { names: ['NUMDAYS 35'], level: -19 },
+} satisfies Record<string, { names: string[]; level: number }>;
+
+export type SfxCue = keyof typeof CUES;
+
+export interface CueSound {
+  asset: BuiltinVaultAsset;
+  hitSec: number;
+  volume: number;
+}
+
+/** Sound for a moment in the edit; `turn` rotates through the alternatives. */
+export function soundForCue(cue: SfxCue, turn = 0): CueSound {
+  const { names, level } = CUES[cue];
+  const at = PACK.findIndex((s) => s.name === names[turn % names.length]);
+  const s = PACK[at];
+  return {
+    asset: BUILTIN_SFX_ASSETS[at],
+    hitSec: s.hit,
+    volume: Number(Math.min(1, Math.pow(10, (level - s.db) / 20)).toFixed(3)),
+  };
+}
 
 export const BUILTIN_BGM_ASSETS: BuiltinVaultAsset[] = [
   {
@@ -152,8 +139,10 @@ export const ALL_BUILTIN_ASSETS: BuiltinVaultAsset[] = [
   ...BUILTIN_BGM_ASSETS,
 ];
 
-export function pickBuiltinSfxByTag(tag: string): BuiltinVaultAsset {
-  return (
-    BUILTIN_SFX_ASSETS.find((a) => a.tags.includes(tag)) ?? BUILTIN_SFX_ASSETS[0]
-  );
+const byId = new Map(PACK.map((s) => [`sfx-pack-${s.id}`, s]));
+
+/** An even, comfortable volume for a sound the user adds by hand. */
+export function handVolume(assetId: string): number {
+  const s = byId.get(assetId);
+  return s ? Number(Math.max(0.05, Math.min(1, Math.pow(10, (-19 - s.db) / 20))).toFixed(2)) : 0.5;
 }

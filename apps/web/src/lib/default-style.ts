@@ -37,11 +37,11 @@ export const CAMT_CMU_STYLE_BLUEPRINT: StyleBlueprint = {
     preset: 'camt-brand',
     fontFamily: 'CMU',
     headlineFontFamily: 'CMU',
-    fontSize: 58,
+    fontSize: 50,
     primaryColor: '#FFFFFF',
     highlightColor: '#8566FF',
     strokeColor: '#FF6600',
-    positionYPercent: 77,
+    positionYPercent: 79,
     maxWordsPerLine: 7,
   },
   brollRules: {

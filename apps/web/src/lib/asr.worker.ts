@@ -31,9 +31,6 @@ if (wasm && scope.crossOriginIsolated) {
   wasm.numThreads = Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
 }
 
-/** The only repo that also publishes 8-bit files. */
-const SMALL_REPO = 'phagehunter/whisper-th-small-onnx';
-
 let recognizer: Recognizer | null = null;
 let device: 'webgpu' | 'wasm' = 'wasm';
 let repo = '';
@@ -48,11 +45,9 @@ async function hasWebGpu(): Promise<boolean> {
 }
 
 async function create(dev: 'webgpu' | 'wasm'): Promise<Recognizer> {
-  // 4-bit weights are made for GPUs. On a CPU the 8-bit files run about 3.5x faster.
-  const format = dev === 'wasm' && repo === SMALL_REPO ? 'q8' : 'q4';
   const pipe = await pipeline('automatic-speech-recognition', repo, {
     device: dev,
-    dtype: { encoder_model: format, decoder_model_merged: format },
+    dtype: { encoder_model: 'q4', decoder_model_merged: 'q4' },
     progress_callback: (p: { status?: string; loaded?: number; total?: number }) => {
       if (p.status === 'progress_total' && p.total) {
         post({ type: 'progress', loaded: p.loaded ?? 0, total: p.total });

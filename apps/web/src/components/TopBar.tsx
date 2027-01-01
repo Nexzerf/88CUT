@@ -133,7 +133,6 @@ export const TopBar: React.FC<{ isMobile: boolean }> = ({ isMobile }) => {
   const theme = useStudioStore((s) => s.theme);
   const toggleTheme = useStudioStore((s) => s.toggleTheme);
   const setSettingsOpen = useStudioStore((s) => s.setSettingsOpen);
-  const ready = useStudioStore((s) => s.result !== null && s.result.timeline === getActiveProject(s)?.timeline);
 
   return (
     <header className="glass pt-safe px-safe relative z-30 shrink-0 border-b border-hairline">
@@ -187,7 +186,7 @@ export const TopBar: React.FC<{ isMobile: boolean }> = ({ isMobile }) => {
               disabled={!project?.timeline}
               className="btn-primary ml-1 h-9 w-[92px] shrink-0 text-[14px]"
             >
-              {ready ? 'ส่งงาน' : 'เรนเดอร์'}
+              ส่งงาน
             </button>
           ) : null}
         </div>

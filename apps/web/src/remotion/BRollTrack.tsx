@@ -1,12 +1,15 @@
 import React from 'react';
-import { AbsoluteFill, Sequence, Video, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from 'remotion';
+import { gradeSettingsFor } from '@/lib/color-grade';
 import { computeTransition } from '@/lib/timeline-math';
 import { SPLIT_TOP_RATIO, brollExitOpacity, brollPush, splitOpen } from '@/lib/broll-layout';
-import type { BRollOverlay } from '@/types/timeline';
+import type { BRollOverlay, TimelineJSON } from '@/types/timeline';
+import { StageVideo } from './StageVideo';
 import { transitionCss } from './transition-css';
 
-const BRollOverlayItem: React.FC<{ overlay: BRollOverlay; previewLutFilter?: string }> = ({
+const BRollOverlayItem: React.FC<{ overlay: BRollOverlay; timeline: TimelineJSON; previewLutFilter?: string }> = ({
   overlay,
+  timeline,
   previewLutFilter,
 }) => {
   const frame = useCurrentFrame();
@@ -16,20 +19,15 @@ const BRollOverlayItem: React.FC<{ overlay: BRollOverlay; previewLutFilter?: str
   const tr = computeTransition(isSplit ? undefined : overlay.transitionIn, frame, fps, 'overlay');
 
   const video = (
-    <Video
+    <StageVideo
       src={overlay.src}
       startFrom={startFrom}
       endAt={startFrom + overlay.durationInFrames + 2}
       volume={0}
-      muted
-      style={{
-        width: '100%',
-        height: '100%',
-        objectFit: 'cover',
-        transform: `scale(${brollPush(overlay, frame).toFixed(4)})`,
-        transformOrigin: '50% 45%',
-        filter: previewLutFilter,
-      }}
+      view={{ x: 0.5, y: 0.45, zoom: brollPush(overlay, frame) }}
+      grade={gradeSettingsFor(timeline, overlay.grade, overlay.timelineStartFrame + frame)}
+      heightRatio={isSplit ? SPLIT_TOP_RATIO : 1}
+      filter={previewLutFilter}
     />
   );
 
@@ -59,12 +57,12 @@ const BRollOverlayItem: React.FC<{ overlay: BRollOverlay; previewLutFilter?: str
 };
 
 export const BRollTrack: React.FC<{
-  overlays: BRollOverlay[];
+  timeline: TimelineJSON;
   hookOffsetFrames: number;
   previewLutFilter?: string;
-}> = ({ overlays, hookOffsetFrames, previewLutFilter }) => (
+}> = ({ timeline, hookOffsetFrames, previewLutFilter }) => (
   <AbsoluteFill style={{ pointerEvents: 'none' }}>
-    {overlays.map((overlay) => (
+    {timeline.bRollOverlays.map((overlay) => (
       <Sequence
         key={overlay.id}
         from={overlay.timelineStartFrame + hookOffsetFrames}
@@ -72,7 +70,7 @@ export const BRollTrack: React.FC<{
         premountFor={30}
         name={`BRoll-${overlay.id}`}
       >
-        <BRollOverlayItem overlay={overlay} previewLutFilter={previewLutFilter} />
+        <BRollOverlayItem overlay={overlay} timeline={timeline} previewLutFilter={previewLutFilter} />
       </Sequence>
     ))}
   </AbsoluteFill>

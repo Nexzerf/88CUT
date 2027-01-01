@@ -41,7 +41,7 @@ export interface SelectedTimelineItem {
   id: string;
 }
 
-export type JobStep = 'analyze' | 'model' | 'transcribe' | 'compose' | 'render';
+export type JobStep = 'analyze' | 'clean' | 'model' | 'transcribe' | 'compose' | 'render';
 
 /** One run of the editor, from dropping clips to the finished file. */
 export interface JobState {
@@ -69,6 +69,16 @@ export interface RenderResult {
   height: number;
   durationSec: number;
 }
+
+/** Sending the finished clip to Google Drive. Belongs to the current `result`. */
+export interface DeliveryState {
+  status: 'idle' | 'sending' | 'done' | 'failed';
+  progress: number;
+  link: string | null;
+  error: string | null;
+}
+
+const NOT_SENT: DeliveryState = { status: 'idle', progress: 0, link: null, error: null };
 
 export interface Notice {
   id: number;
@@ -127,6 +137,8 @@ interface StudioStore {
   job: JobState;
   result: RenderResult | null;
   resultOpen: boolean;
+  drive: { configured: boolean; connected: boolean };
+  delivery: DeliveryState;
   importing: number;
   notice: Notice | null;
   /** Render straight after the cut, so dropping clips ends in a finished file. */
@@ -174,6 +186,8 @@ interface StudioStore {
   clearJob: () => void;
   setResult: (result: RenderResult | null) => void;
   setResultOpen: (open: boolean) => void;
+  setDrive: (drive: { configured: boolean; connected: boolean }) => void;
+  setDelivery: (delivery: DeliveryState) => void;
   setImporting: (remaining: number) => void;
   notify: (kind: Notice['kind'], text: string) => void;
   dismissNotice: () => void;
@@ -272,6 +286,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   result: null,
   resultOpen: false,
   importing: 0,
+  drive: { configured: false, connected: false },
+  delivery: NOT_SENT,
   notice: null,
   autoRender: true,
 
@@ -461,9 +477,11 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       URL.revokeObjectURL(old.url);
       URL.revokeObjectURL(old.srtUrl);
     }
-    set({ result, ...(result ? {} : { resultOpen: false }) });
+    set({ result, ...(old === result ? {} : { delivery: NOT_SENT }), ...(result ? {} : { resultOpen: false }) });
   },
   setResultOpen: (resultOpen) => set({ resultOpen }),
+  setDrive: (drive) => set({ drive }),
+  setDelivery: (delivery) => set({ delivery }),
   setImporting: (importing) => set({ importing }),
   notify: (kind, text) => set((state) => ({ notice: { id: (state.notice?.id ?? 0) + 1, kind, text } })),
   dismissNotice: () => set({ notice: null }),

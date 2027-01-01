@@ -12,20 +12,22 @@ import {
   probeBrowserVideo,
   saveMediaBlob,
 } from './web-storage';
-import { getActiveProject, updateAspectRatioDimensions, useStudioStore, type JobStep } from '@/store/studio-store';
+import { DriveError, connectDrive, uploadToDrive } from './drive-upload';
+import { getActiveProject, updateAspectRatioDimensions, useStudioStore, type DeliveryState, type JobStep } from '@/store/studio-store';
 
 const VIDEO_NAME = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|hevc)$/i;
 const byName = new Intl.Collator('th', { numeric: true, sensitivity: 'base' });
 
 let controller: AbortController | null = null;
 
-export const EDIT_STEPS: JobStep[] = ['analyze', 'model', 'transcribe', 'compose'];
+export const EDIT_STEPS: JobStep[] = ['analyze', 'clean', 'model', 'transcribe', 'compose'];
 
 export const STEP_LABELS: Record<JobStep, string> = {
   analyze: 'วิเคราะห์คลิป',
+  clean: 'ตัดเสียงรบกวน',
   model: 'เตรียม AI ฟังภาษาไทย',
   transcribe: 'ถอดเสียงเป็นซับ',
-  compose: 'ตัดต่อตามสไตล์',
+  compose: 'ตัดต่อ จัดกล้อง เกรดสี',
   render: 'เรนเดอร์วิดีโอ',
 };
 
@@ -180,7 +182,8 @@ async function cut(signal: AbortSignal, share: number): Promise<void> {
     selectedItem: null,
   }));
   s.setCurrentFrame(0);
-  if (out.warning) s.notify('info', out.warning);
+  const message = out.warning ?? out.summary;
+  if (message) s.notify('info', message);
 }
 
 async function render(signal: AbortSignal, from: number): Promise<void> {
@@ -233,8 +236,84 @@ export function startAutoEdit(): Promise<void> {
   });
 }
 
+let sending: AbortController | null = null;
+let signingIn: AbortController | null = null;
+
+/** Puts the finished clip on the user's Google Drive, showing progress in the result sheet. */
+export async function sendToDrive(): Promise<void> {
+  const s = useStudioStore.getState();
+  const result = s.result;
+  if (!result || s.delivery.status === 'sending' || s.delivery.status === 'done') return;
+  const own = new AbortController();
+  sending = own;
+  const show = (delivery: DeliveryState) => {
+    if (useStudioStore.getState().result === result && !own.signal.aborted) s.setDelivery(delivery);
+  };
+  show({ status: 'sending', progress: 0, link: null, error: null });
+  const letSleep = await keepAwake();
+  try {
+    const file = await uploadToDrive(
+      { blob: result.blob, name: result.fileName, mimeType: result.mimeType },
+      (progress) => show({ status: 'sending', progress, link: null, error: null }),
+      own.signal,
+    );
+    show({ status: 'done', progress: 1, link: file.link, error: null });
+  } catch (err) {
+    if (own.signal.aborted || isAbort(err)) return;
+    console.warn('[88CUT] Upload to Drive failed:', err);
+    const lost = err instanceof DriveError && err.reason === 'not-connected';
+    if (lost) s.setDrive({ ...useStudioStore.getState().drive, connected: false });
+    show({
+      status: 'failed',
+      progress: 0,
+      link: null,
+      error: err instanceof DriveError ? err.message : 'ส่งขึ้น Drive ไม่สำเร็จ ลองใหม่อีกครั้งครับ',
+    });
+  } finally {
+    letSleep();
+  }
+}
+
+export function stopSending(): void {
+  sending?.abort();
+  useStudioStore.getState().setDelivery({ status: 'idle', progress: 0, link: null, error: null });
+}
+
+/** Opens Google's sign-in, then sends the clip that is waiting, if any. */
+export async function connectAndSend(): Promise<void> {
+  const s = useStudioStore.getState();
+  // A sign-in window that was closed never answers, so a new one replaces it.
+  signingIn?.abort();
+  signingIn = new AbortController();
+  const outcome = await connectDrive(signingIn.signal);
+  if (outcome === 'connected') {
+    s.setDrive({ configured: true, connected: true });
+    if (useStudioStore.getState().resultOpen) {
+      if (useStudioStore.getState().delivery.status === 'failed') {
+        s.setDelivery({ status: 'idle', progress: 0, link: null, error: null });
+      }
+      await sendToDrive();
+    } else s.notify('success', 'เชื่อม Google Drive แล้ว');
+  } else if (outcome === 'blocked') {
+    s.notify('error', 'เบราว์เซอร์บล็อกหน้าต่างล็อกอินไว้ อนุญาตป๊อปอัปของเว็บนี้ แล้วกดอีกครั้งครับ');
+  } else if (outcome === 'no-permission') {
+    s.notify('error', 'ยังไม่ได้ติ๊กอนุญาต Google Drive กดเชื่อมใหม่แล้วติ๊กช่องนั้นด้วยครับ');
+  } else if (outcome === 'failed') {
+    s.notify('error', 'เชื่อม Google Drive ไม่สำเร็จ ลองใหม่อีกครั้งครับ');
+  }
+}
+
+/** "ส่งงาน": shows the finished file and puts it on Drive, rendering first if needed. */
+export async function deliver(): Promise<void> {
+  await showResult();
+  const s = useStudioStore.getState();
+  const project = getActiveProject(s);
+  const current = s.resultOpen && s.result && s.result.timeline === project?.timeline;
+  if (current && s.drive.connected && (s.settings?.sendToDrive ?? true)) await sendToDrive();
+}
+
 /** Opens the finished file if it is still current, otherwise renders a new one. */
-export function deliver(): Promise<void> {
+function showResult(): Promise<void> {
   const s = useStudioStore.getState();
   const project = getActiveProject(s);
   if (!project?.timeline) return Promise.resolve();

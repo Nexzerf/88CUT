@@ -4,6 +4,11 @@
 
 ## Features
 - **Drop-and-deliver web app**: drop phone clips in, and the browser listens to them, cuts silences and retakes, adds Thai captions, titles, B-roll, music and the CAMT end card, then renders an MP4 to save or share. Works on phones and desktops; footage never leaves the device.
+  - **Captions that match the voice**: Typhoon ASR gives every word its own time; on a desktop with a GPU, OpenThai 2.1 writes the text. Your own script or glossary can be used too, and lines the AI was unsure of are marked "เช็คคำ".
+  - **Camera and sound**: punch-ins and slow zooms follow the speaker's face and the sentence, and the 269-sound pack is matched to titles, cuts and notes.
+  - **Interviews**: a question repeated across clips is kept once and the strongest-scoring answer goes first (a word-and-delivery heuristic, easy to reorder).
+  - **Clean voice and colour**: DPDFNet removes background noise, and each clip gets its own white balance, exposure and contrast before one shared look.
+  - **Send to Google Drive**: "ส่งงาน" uploads the finished MP4 straight from the browser to the folder `88CUT งานส่ง`.
 - **Studio Mode**: 3-pane pro editing workspace (Media/Styles/Vault, Remotion Player with Safe-Zone toggle, Thai Caption & Director Inspector, multi-track Beat-Grid Timeline).
 - **Hands-Free Watch Folder & Batch Queue**: Drop raw clips or multi-clip project folders into `./storage/inbox/{StyleSlug}/` for serial (`concurrency = 1`) auto-editing, local rendering, Google Drive upload, and webhook alerts.
 - **Offline Thai/English ASR**: Switch between `thonburian-whisper`, `faster-whisper`, and `sherpa-onnx-zipformer` with `pythainlp` word segmentation, retake detection, and Thai filler flagging.
@@ -70,7 +75,16 @@ Drop files or project folders into `./storage/inbox/`:
 
 ---
 
-## Google Drive Personal OAuth2 Setup (Zero Cost)
+## Google Drive for the Web App ("ส่งงาน")
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable **Google Drive API**.
+2. Set up the **OAuth consent screen** as *External* and press **Publish app** (in *Testing*, the sign-in expires every 7 days).
+3. Create **Credentials → OAuth client ID → Web application** with the redirect URI `https://<your domain>/drive/callback` (Settings in the app shows the exact one).
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the host (Vercel → Settings → Environment Variables) and redeploy.
+5. Press **เชื่อม** in Settings once. Share the folder `88CUT งานส่ง` with a client once and every later clip is shared too.
+
+The app asks only for `drive.file`, so it can see only files it uploaded. The sign-in is kept in an encrypted, httpOnly cookie.
+
+## Google Drive for the Local Batch Pipeline
 1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a free personal project.
 2. Enable **Google Drive API** under *APIs & Services → Library*.
 3. Configure **OAuth consent screen** (*External*, add your own Gmail address as a Test User).
@@ -79,3 +93,12 @@ Drop files or project folders into `./storage/inbox/`:
 6. Select scope `https://www.googleapis.com/auth/drive.file`, authorize with your Google account, and click **Exchange authorization code for tokens** to obtain `GOOGLE_REFRESH_TOKEN`.
 7. Create a target folder in Google Drive and copy the folder ID from its URL (`https://drive.google.com/drive/folders/<GOOGLE_DRIVE_FOLDER_ID>`).
 8. Paste all four values into `.env` (or Settings → Google Drive in 88CUT) and click **Test Connection**.
+
+---
+
+## Models in the Web App
+Downloaded on first use and cached on the device:
+- [Typhoon ASR edge build](https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx) for word timing and phones
+- OpenThai 2.1 for text on desktops with a GPU
+- [DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet) (Apache-2.0) for noise removal
+- MediaPipe for faces and backgrounds
