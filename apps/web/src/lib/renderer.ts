@@ -251,10 +251,25 @@ export async function renderProjectToMp4(params: {
     const srtContent = generateSrtFromTimeline(timeline);
     await fs.writeFile(finalSrtAbs, srtContent, 'utf8');
 
-    // Step 3: Bundle & Render via @remotion/renderer
-    emit('Bundling Remotion', 22, 'Preparing composition bundle');
+    // Step 3: Ensure Remotion Headless Chromium & Bundle
+    emit('Preparing Render Engine', 20, 'Checking Remotion Chromium runtime');
+    const { ensureBrowser, selectComposition, renderMedia } = await import('@remotion/renderer');
+    await ensureBrowser({
+      onBrowserDownload: () => ({
+        version: null,
+        onProgress: ({ percent }) => {
+          const pct = Math.round(20 + percent * 5);
+          emit(
+            'Preparing Render Engine',
+            pct,
+            `First-time Chromium setup ${Math.round(percent * 100)}%`,
+          );
+        },
+      }),
+    });
+
+    emit('Bundling Remotion', 25, 'Preparing composition bundle');
     const serveUrl = await getOrCreateRemotionBundle();
-    const { selectComposition, renderMedia } = await import('@remotion/renderer');
 
     const inputProps = {
       timeline: renderTimeline,

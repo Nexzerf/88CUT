@@ -398,7 +398,7 @@ def transcribe_file(
             }
         )
 
-    if detect_retakes and len(formatted) >= 2:
+    if detect_retakes and engine_used != "vad-fallback" and len(formatted) >= 2:
         formatted = flag_retakes(formatted, filler_set)
 
     return {

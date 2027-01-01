@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } = require('electron');
 const { execFileSync, spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -8,8 +9,10 @@ const path = require('node:path');
 let mainWindow = null;
 let splashWindow = null;
 let tray = null;
+let controlServer = null;
 let isQuitting = false;
-const childProcesses = [];
+let webChild = null;
+let workerChild = null;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -125,11 +128,10 @@ function spawnManaged(name, cmd, args, options, logPath) {
   child.stdout?.on('data', (d) => appendLog(logPath, `[${name}] ${d.toString().trimEnd()}`));
   child.stderr?.on('data', (d) => appendLog(logPath, `[${name}:err] ${d.toString().trimEnd()}`));
   child.on('exit', (code) => appendLog(logPath, `[${name}] exited with code ${code}`));
-  childProcesses.push(child);
   return child;
 }
 
-function startServices(storageRoot, webPort, workerPort, logPath) {
+function buildSharedEnv(storageRoot, webPort, workerPort, controlUrl, controlToken) {
   const runtimeRoot = getRuntimeRoot();
   const runtimeBinDir = path.join(runtimeRoot, 'runtime');
   const pathSep = process.platform === 'win32' ? ';' : ':';
@@ -137,7 +139,7 @@ function startServices(storageRoot, webPort, workerPort, logPath) {
     ? `${runtimeBinDir}${pathSep}${process.env.PATH || ''}`
     : process.env.PATH || '';
 
-  const sharedEnv = {
+  return {
     ...process.env,
     PATH: mergedPath,
     PORT: String(webPort),
@@ -147,9 +149,18 @@ function startServices(storageRoot, webPort, workerPort, logPath) {
     AI_WORKER_HOST: '127.0.0.1',
     AI_WORKER_PORT: String(workerPort),
     AI_WORKER_URL: `http://127.0.0.1:${workerPort}`,
+    DESKTOP_CONTROL_URL: controlUrl,
+    DESKTOP_CONTROL_TOKEN: controlToken,
   };
+}
 
-  // 1. Start Offline AI Worker
+function startAiWorker(storageRoot, workerPort, sharedEnv, logPath) {
+  if (workerChild) {
+    killProcessTree(workerChild);
+    workerChild = null;
+  }
+
+  const runtimeRoot = getRuntimeRoot();
   const customVenvPy =
     process.platform === 'win32'
       ? path.join(storageRoot, 'ai-worker-venv', 'Scripts', 'python.exe')
@@ -162,7 +173,7 @@ function startServices(storageRoot, webPort, workerPort, logPath) {
   const workerSourceDir = path.join(runtimeRoot, 'ai-worker');
 
   if (fs.existsSync(customVenvPy) && fs.existsSync(workerSourceDir)) {
-    spawnManaged(
+    workerChild = spawnManaged(
       'ai-worker',
       customVenvPy,
       ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(workerPort)],
@@ -170,7 +181,7 @@ function startServices(storageRoot, webPort, workerPort, logPath) {
       logPath,
     );
   } else if (fs.existsSync(bundledWorkerExe)) {
-    spawnManaged(
+    workerChild = spawnManaged(
       'ai-worker',
       bundledWorkerExe,
       [],
@@ -179,7 +190,7 @@ function startServices(storageRoot, webPort, workerPort, logPath) {
     );
   } else if (fs.existsSync(workerSourceDir)) {
     const sysPy = process.platform === 'win32' ? 'python' : 'python3';
-    spawnManaged(
+    workerChild = spawnManaged(
       'ai-worker',
       sysPy,
       ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(workerPort)],
@@ -189,8 +200,11 @@ function startServices(storageRoot, webPort, workerPort, logPath) {
   } else {
     appendLog(logPath, 'AI worker bundle not found; running Studio in standalone mode.');
   }
+}
 
-  // 2. Start Next.js Standalone Server
+function startWebServer(sharedEnv, logPath) {
+  const runtimeRoot = getRuntimeRoot();
+  const runtimeBinDir = path.join(runtimeRoot, 'runtime');
   const manifestPath = path.join(runtimeRoot, 'manifest.json');
   let serverRelDir = '.';
   if (fs.existsSync(manifestPath)) {
@@ -214,7 +228,41 @@ function startServices(storageRoot, webPort, workerPort, logPath) {
   );
   const nodeBin = fs.existsSync(bundledNode) ? bundledNode : 'node';
 
-  spawnManaged('web', nodeBin, [serverJs], { cwd: webServerDir, env: sharedEnv }, logPath);
+  webChild = spawnManaged('web', nodeBin, [serverJs], { cwd: webServerDir, env: sharedEnv }, logPath);
+}
+
+function startControlServer(controlToken, onRestartWorker) {
+  return new Promise((resolve) => {
+    const srv = http.createServer(async (req, res) => {
+      if (req.method === 'POST' && req.url === '/restart-worker') {
+        const token = req.headers['x-control-token'];
+        if (token !== controlToken) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+          return;
+        }
+        try {
+          await onRestartWorker();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+          );
+        }
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      controlServer = srv;
+      resolve(`http://127.0.0.1:${port}`);
+    });
+  });
 }
 
 function createSplash() {
@@ -314,7 +362,6 @@ function createMainWindow(studioUrl) {
 
   mainWindow.on('close', (e) => {
     if (!isQuitting && tray) {
-      // Minimize to tray so Watch Folder keeps processing in background
       e.preventDefault();
       mainWindow?.hide();
     }
@@ -334,7 +381,19 @@ app.whenReady().then(async () => {
   try {
     const webPort = await findAvailablePort(3000);
     const workerPort = await findAvailablePort(8001);
-    startServices(storageRoot, webPort, workerPort, logPath);
+    const controlToken = crypto.randomBytes(16).toString('hex');
+
+    let sharedEnv = null;
+    const controlUrl = await startControlServer(controlToken, async () => {
+      if (!sharedEnv) throw new Error('Desktop environment not initialized');
+      appendLog(logPath, 'Hot-swapping AI Worker via desktop control endpoint...');
+      startAiWorker(storageRoot, workerPort, sharedEnv, logPath);
+      await waitForHttpReady(`http://127.0.0.1:${workerPort}/health`, 35000);
+    });
+
+    sharedEnv = buildSharedEnv(storageRoot, webPort, workerPort, controlUrl, controlToken);
+    startAiWorker(storageRoot, workerPort, sharedEnv, logPath);
+    startWebServer(sharedEnv, logPath);
 
     const studioUrl = `http://127.0.0.1:${webPort}`;
     await waitForHttpReady(`${studioUrl}/api/system/health`, 60000);
@@ -356,9 +415,15 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
-  for (const child of childProcesses) {
-    killProcessTree(child);
+  if (controlServer) {
+    try {
+      controlServer.close();
+    } catch {
+      // ignore
+    }
   }
+  killProcessTree(workerChild);
+  killProcessTree(webChild);
 });
 
 app.on('window-all-closed', () => {

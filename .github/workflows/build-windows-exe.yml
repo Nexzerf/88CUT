@@ -47,12 +47,13 @@ jobs:
           npm --prefix apps/web run typecheck
           npm --prefix apps/web run build
 
-      - name: Build Standalone Offline AI Worker (88cut-ai-worker.exe)
+      - name: Build Standalone Offline AI Worker (88cut-ai-worker.exe) & Install uv
         working-directory: services/ai-worker
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-core.txt pyinstaller
+          python -m pip install -r requirements-core.txt pyinstaller uv
+          uv --version
           pyinstaller --noconfirm --onedir --name 88cut-ai-worker `
             --paths . `
             --collect-data pythainlp `
@@ -71,10 +72,10 @@ jobs:
             run_worker.py
           Test-Path dist/88cut-ai-worker/88cut-ai-worker.exe
 
-      - name: Stage Desktop Resources (Web + Remotion + Worker + Node + FFmpeg)
+      - name: Stage Desktop Resources (Web + Remotion + Worker + Node + FFmpeg + uv)
         shell: pwsh
         run: |
-          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User") + ";" + $env:Path
           node scripts/prepare-desktop.mjs
           Get-ChildItem apps/desktop/resources/runtime
 
@@ -88,7 +89,7 @@ jobs:
       - name: Upload Windows .exe Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: 88CUT-Windows-x64-exe
+          name: 88CUT-Windows-x64-exe-v1.0.1
           path: |
             apps/desktop/dist/88CUT-Setup-*.exe
             apps/desktop/dist/88CUT-Portable-*.exe
@@ -99,23 +100,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "v1.0.0"
+          $tag = "v1.0.1"
           $setup = (Get-ChildItem apps/desktop/dist/88CUT-Setup-*.exe | Select-Object -First 1).FullName
           $portable = (Get-ChildItem apps/desktop/dist/88CUT-Portable-*.exe | Select-Object -First 1).FullName
           $notes = @"
-          ## 88CUT Windows Desktop App (x64)
+          ## 88CUT v1.0.1 — Windows Desktop App (x64)
 
-          - **88CUT-Setup-1.0.0.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
-          - **88CUT-Portable-1.0.0.exe**: Zero-install portable executable (double-click to run)
+          - **88CUT-Setup-1.0.1.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
+          - **88CUT-Portable-1.0.1.exe**: Zero-install portable executable (double-click to run)
 
-          ### What's Bundled
-          - Native Electron Desktop Studio UI + System Tray (keeps Watch Folder running in background)
-          - Standalone Next.js 15 Studio Server + Remotion Video Engine + SQLite
-          - Standalone Offline AI Worker (`88cut-ai-worker.exe` with `pythainlp` + `librosa`)
-          - Bundled `node.exe`, `ffmpeg.exe`, and `ffprobe.exe`
+          ### What's New in v1.0.1
+          - **1-Click Offline AI Pack Installer in Settings**: Install Thonburian Whisper, Faster-Whisper, MediaPipe Face-Track & Multilingual CLIP directly inside 88CUT (CPU or NVIDIA CUDA GPU) with bundled `uv.exe` — zero manual Python setup required!
+          - **Live AI Worker Hot-Swap**: Automatically activates full Offline AI models right after installation with zero app restart.
+          - **First-Render Chromium Progress**: Displays clear real-time progress during first-time Remotion render engine setup.
+          - **VAD Fallback Fix**: Preserves all silence-split speech segments when running before Whisper installation.
 
           ### Local Data & Watch Folder
-          Your projects, renders, Asset Vault, and Watch Folder Inbox are stored in:
           `%USERPROFILE%\Documents\88CUT\inbox\88cut-viral-clean\`
           "@
 
@@ -123,5 +123,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup $portable --clobber
           } else {
-            gh release create $tag $setup $portable --title "88CUT v1.0.0 (Windows .exe)" --notes $notes
+            gh release create $tag $setup $portable --title "88CUT v1.0.1 (Windows .exe + 1-Click Offline AI)" --notes $notes
           }

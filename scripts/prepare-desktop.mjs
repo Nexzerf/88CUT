@@ -135,7 +135,7 @@ if (nodeExe && fs.existsSync(nodeExe)) {
   console.log(`[88CUT Desktop] Bundled Node runtime: ${nodeExe}`);
 }
 
-for (const tool of ['ffmpeg', 'ffprobe']) {
+for (const tool of ['ffmpeg', 'ffprobe', 'uv']) {
   const found = resolveExecutable(tool);
   if (found) {
     const ext = process.platform === 'win32' ? '.exe' : '';
