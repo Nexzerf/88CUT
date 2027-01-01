@@ -24,6 +24,11 @@ import {
   pickBuiltinSfxByTag,
 } from './builtin-assets';
 import { matchStickerForText } from './stickers';
+import {
+  transcribeAudioWithOpenSourceThaiAsr,
+  type OpenSourceThaiAsrModelId,
+  type TranscribedThaiChunk,
+} from './thai-asr-browser';
 import { clientGenerateId, getMediaBlob, resolveClipUrl } from './web-storage';
 import type { VaultAssetWithUrl } from '@/store/studio-store';
 
@@ -62,8 +67,8 @@ function segmentThaiWords(text: string): string[] {
 }
 
 /**
- * Decodes real audio from a video Blob using Web Audio API and finds active speech intervals
- * by cutting out dead silence gaps exceeding `minSilenceSec` below `thresholdDb`.
+ * Decodes real audio from a video Blob using Web Audio API and detects active speech windows
+ * by trimming silence gaps below `thresholdDb` lasting longer than `minSilenceSec`.
  */
 async function analyzeAudioSpeechWindows(
   clip: ProjectMediaItem,
@@ -73,11 +78,7 @@ async function analyzeAudioSpeechWindows(
   const duration = Math.max(1, clip.durationSec || 6);
   try {
     const blob = await getMediaBlob(clip.id);
-    if (!blob) {
-      return { windows: [{ startSec: 0, endSec: duration }], audioBuffer: null };
-    }
-    // Skip decoding super massive files > 180MB to keep browser snappy
-    if (blob.size > 180 * 1024 * 1024) {
+    if (!blob || blob.size > 220 * 1024 * 1024) {
       return { windows: [{ startSec: 0, endSec: duration }], audioBuffer: null };
     }
 
@@ -90,7 +91,7 @@ async function analyzeAudioSpeechWindows(
       const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
       const sr = decoded.sampleRate;
       const ch0 = decoded.getChannelData(0);
-      const stepSamples = Math.max(1, Math.floor(sr * 0.05)); // 50ms windows
+      const stepSamples = Math.max(1, Math.floor(sr * 0.05));
       const totalSteps = Math.floor(ch0.length / stepSamples);
       const rmsDb: number[] = new Array(totalSteps);
 
@@ -105,7 +106,6 @@ async function analyzeAudioSpeechWindows(
         rmsDb[i] = rms > 1e-6 ? 20 * Math.log10(rms) : -96;
       }
 
-      // Compute adaptive threshold so quiet mics don't get wiped out
       const sortedDb = [...rmsDb].sort((a, b) => a - b);
       const p90 = sortedDb[Math.floor(sortedDb.length * 0.9)] ?? -16;
       const effectiveThresh = Math.min(thresholdDb, Math.max(-48, p90 - 20));
@@ -145,10 +145,13 @@ async function analyzeAudioSpeechWindows(
       }
 
       if (windows.length === 0) {
-        return { windows: [{ startSec: 0, endSec: Math.min(duration, decoded.duration) }], audioBuffer: decoded };
+        return {
+          windows: [{ startSec: 0, endSec: Math.min(duration, decoded.duration) }],
+          audioBuffer: decoded,
+        };
       }
 
-      // Split any very long continuous monologue chunk (> 5s) into punchy 3.5-4.5s jump-cut segments
+      // Split long continuous monologue (> 5.2s) into crisp 3.8s rhythm segments
       const chunked: SpeechWindow[] = [];
       for (const w of windows) {
         let cur = w.startSec;
@@ -165,7 +168,6 @@ async function analyzeAudioSpeechWindows(
       void ctx.close();
     }
   } catch {
-    // Graceful fallback: slice clip into clean 3.8s segments for punchy cuts & transitions
     const fallback: SpeechWindow[] = [];
     let cur = 0;
     while (duration - cur > 4.8) {
@@ -177,64 +179,13 @@ async function analyzeAudioSpeechWindows(
   }
 }
 
-/**
- * Downsamples an AudioBuffer to compact 8kHz mono 16-bit WAV base64 (< 2.5MB) for optional Gemini Free Tier Thai ASR.
- */
-function encodeCompactWavBase64(buffer: AudioBuffer, maxSec = 75): string | null {
-  try {
-    const targetSr = 8000;
-    const dur = Math.min(buffer.duration, maxSec);
-    const numSamples = Math.floor(dur * targetSr);
-    const ratio = buffer.sampleRate / targetSr;
-    const src = buffer.getChannelData(0);
-
-    const wavBytes = 44 + numSamples * 2;
-    if (wavBytes > 2.4 * 1024 * 1024) return null;
-
-    const ab = new ArrayBuffer(wavBytes);
-    const view = new DataView(ab);
-    const writeStr = (off: number, s: string) => {
-      for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
-    };
-
-    writeStr(0, 'RIFF');
-    view.setUint32(4, 36 + numSamples * 2, true);
-    writeStr(8, 'WAVE');
-    writeStr(12, 'fmt ');
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true); // PCM
-    view.setUint16(22, 1, true); // Mono
-    view.setUint32(24, targetSr, true);
-    view.setUint32(28, targetSr * 2, true);
-    view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true);
-    writeStr(36, 'data');
-    view.setUint32(40, numSamples * 2, true);
-
-    let offset = 44;
-    for (let i = 0; i < numSamples; i++) {
-      const s = Math.max(-1, Math.min(1, src[Math.floor(i * ratio)] ?? 0));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-      offset += 2;
-    }
-
-    const bytes = new Uint8Array(ab);
-    let binary = '';
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-    }
-    return btoa(binary);
-  } catch {
-    return null;
-  }
-}
-
 function pickSfxForTransition(
   tr: TransitionType,
   sfxPool: VaultAssetWithUrl[],
 ): VaultAssetWithUrl {
-  if (tr === 'flash') return sfxPool.find((s) => s.tags.includes('flash')) ?? pickBuiltinSfxByTag('flash');
+  if (tr === 'flash') {
+    return sfxPool.find((s) => s.tags.includes('flash')) ?? pickBuiltinSfxByTag('flash');
+  }
   if (tr === 'zoom-blur' || tr === 'glitch') {
     return sfxPool.find((s) => s.tags.includes('impact')) ?? pickBuiltinSfxByTag('impact');
   }
@@ -244,15 +195,61 @@ function pickSfxForTransition(
   return sfxPool.find((s) => s.tags.includes('whoosh')) ?? pickBuiltinSfxByTag('whoosh');
 }
 
+function resolveBrowserAsrModelId(engine: AppSettings['asrEngine']): OpenSourceThaiAsrModelId {
+  return engine === 'whisper-th-fast' ? 'whisper-th-fast' : 'openthaigpt-2.1';
+}
+
+/**
+ * Maps a source timestamp (seconds in original A-Roll clip) to timeline frames after silence cuts.
+ */
+function mapSourceSecToTimelineFrame(
+  sourceSec: number,
+  clipSegments: ARollClip[],
+  fps: number,
+): number | null {
+  for (const seg of clipSegments) {
+    if (sourceSec >= seg.sourceStartSec - 0.15 && sourceSec <= seg.sourceEndSec + 0.15) {
+      const rel = Math.max(0, Math.min(seg.sourceEndSec - seg.sourceStartSec, sourceSec - seg.sourceStartSec));
+      return seg.timelineStartFrame + Math.round(rel * fps);
+    }
+  }
+  // Find nearest segment if chunk landed slightly on a trimmed boundary
+  let nearest: ARollClip | null = null;
+  let bestDist = Infinity;
+  for (const seg of clipSegments) {
+    const dist = Math.min(
+      Math.abs(sourceSec - seg.sourceStartSec),
+      Math.abs(sourceSec - seg.sourceEndSec),
+    );
+    if (dist < bestDist) {
+      bestDist = dist;
+      nearest = seg;
+    }
+  }
+  if (!nearest || bestDist > 2.5) return null;
+  return sourceSec < nearest.sourceStartSec
+    ? nearest.timelineStartFrame
+    : nearest.timelineStartFrame + nearest.durationInFrames - 1;
+}
+
 export async function runWebAutoEditPipeline(params: {
   project: ProjectRecord;
   style: StyleBlueprint;
   assets: VaultAssetWithUrl[];
   settings: AppSettings;
   scriptText?: string;
+  enableOpenSourceAsr?: boolean;
   onProgress?: (p: WebAutoEditProgress) => void;
 }): Promise<{ project: ProjectRecord; timeline: TimelineJSON; provider: string }> {
-  const { project, style, assets, settings, scriptText, onProgress } = params;
+  const {
+    project,
+    style,
+    assets,
+    settings,
+    scriptText,
+    enableOpenSourceAsr = true,
+    onProgress,
+  } = params;
   const emit = (stage: string, progress: number, detail?: string) =>
     onProgress?.({ stage, progress, detail });
 
@@ -261,9 +258,8 @@ export async function runWebAutoEditPipeline(params: {
   }
 
   const fps = 30;
-  emit('Analyzing Clips', 12, `กำลังตรวจวิเคราะห์ ${project.media.length} คลิป (A-Roll + B-Roll)`);
+  emit('Analyzing Footage', 6, `ตรวจสอบ ${project.media.length} คลิป (A-Roll + B-Roll)`);
 
-  // Respect user's explicit A-Roll / B-Roll tags; guarantee at least 1 A-Roll
   const workingMedia = project.media.map((m, idx) => ({
     ...m,
     role:
@@ -283,9 +279,10 @@ export async function runWebAutoEditPipeline(params: {
   }
 
   // Stage 2: Real Web Audio Silence Detection on A-Roll clips
-  emit('Detecting Speech & Cutting Silence', 30, 'ตัดช่วงเงียบและแบ่งจังหวะการตัดต่ออัตโนมัติ');
+  emit('Cutting Dead Silence', 16, 'วิเคราะห์คลื่นเสียงและตัดช่วงเงียบอัตโนมัติ');
   const aRollClips: ARollClip[] = [];
-  let firstAudioBuf: AudioBuffer | null = null;
+  const segmentsByMediaId = new Map<string, ARollClip[]>();
+  const audioBufferByMediaId = new Map<string, AudioBuffer>();
   let timelineCursorFrame = 0;
 
   const preferredTransitions: TransitionType[] =
@@ -301,20 +298,21 @@ export async function runWebAutoEditPipeline(params: {
       style.pacing.removeSilenceThresholdDb,
       style.pacing.minSilenceDurationSec,
     );
-    if (!firstAudioBuf && audioBuffer) firstAudioBuf = audioBuffer;
+    if (audioBuffer) {
+      audioBufferByMediaId.set(clip.id, audioBuffer);
+    }
 
+    const mediaSegs: ARollClip[] = [];
     for (let wIdx = 0; wIdx < windows.length; wIdx++) {
       const w = windows[wIdx];
       const durFrames = Math.max(12, Math.round((w.endSec - w.startSec) * fps));
       const segGlobalIdx = aRollClips.length;
 
-      // Alternate punch-in zoom for energetic TikTok/Reels feel
       const shouldZoom =
         style.cameraMotion.punchInFrequency === 'high'
           ? segGlobalIdx % 2 === 1
           : segGlobalIdx % 3 === 1;
 
-      // Rotate smooth pro transitions on clip joins and every 2nd segment
       const trType: TransitionType =
         segGlobalIdx === 0
           ? 'zoom-blur'
@@ -322,7 +320,7 @@ export async function runWebAutoEditPipeline(params: {
             ? preferredTransitions[segGlobalIdx % preferredTransitions.length]
             : 'cut';
 
-      aRollClips.push({
+      const built: ARollClip = {
         id: clientGenerateId('aroll'),
         src: clipUrl,
         sourceStartSec: w.startSec,
@@ -336,17 +334,154 @@ export async function runWebAutoEditPipeline(params: {
           trType === 'cut'
             ? { type: 'cut', durationFrames: 0 }
             : { type: trType, durationFrames: trType === 'flash' ? 7 : 9 },
-      });
-
+      };
+      aRollClips.push(built);
+      mediaSegs.push(built);
       timelineCursorFrame += durFrames;
     }
+    segmentsByMediaId.set(clip.id, mediaSegs);
   }
 
   const totalFrames = Math.max(30, timelineCursorFrame);
   const totalSec = totalFrames / fps;
 
-  // Stage 3: Distribute B-Roll overlays across timeline
-  emit('Matching B-Roll & Transitions', 50, `จัดวาง B-Roll (${bRollMedia.length} คลิป) + Transitions`);
+  // Stage 3: Open-Source VISAI #1 Thai ASR (OpenThai2.1 ASR Offline — 100% Free, Zero Gemini!)
+  const captions: CaptionSegment[] = [];
+  const fillerSet = new Set(settings.thaiFillers.map((f) => f.trim().toLowerCase()));
+  let asrProviderLabel = 'Manual Script';
+
+  if (scriptText?.trim()) {
+    emit('Syncing Thai Script', 55, 'จัดแบ่งคำภาษาไทยด้วย Intl.Segmenter');
+    const lines = scriptText
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const step = totalFrames / Math.max(1, lines.length);
+    lines.forEach((line, i) => {
+      const startFrame = Math.floor(i * step);
+      const endFrame = Math.max(startFrame + 12, Math.floor((i + 1) * step));
+      const wordsArr = segmentThaiWords(line);
+      const perWord = (endFrame - startFrame) / Math.max(1, wordsArr.length);
+      captions.push({
+        id: clientGenerateId('cap'),
+        startFrame,
+        endFrame,
+        text: line,
+        words: wordsArr.map((w, idx) => ({
+          word: w,
+          startFrame: Math.min(endFrame - 1, startFrame + Math.floor(idx * perWord)),
+          endFrame: Math.min(
+            endFrame,
+            Math.max(startFrame + 1, startFrame + Math.ceil((idx + 1) * perWord)),
+          ),
+          isHighlight: idx === 0 || (w.length >= 4 && idx === Math.floor(wordsArr.length / 2)),
+          isFiller: fillerSet.has(w.toLowerCase()),
+        })),
+      });
+    });
+  } else if (enableOpenSourceAsr && audioBufferByMediaId.size > 0) {
+    const modelId = resolveBrowserAsrModelId(settings.asrEngine);
+    asrProviderLabel = modelId === 'openthaigpt-2.1' ? 'OpenThai2.1 ASR (#1 VISAI)' : 'Whisper Small ONNX';
+
+    try {
+      const mediaIds = Array.from(audioBufferByMediaId.keys());
+      for (let mIdx = 0; mIdx < mediaIds.length; mIdx++) {
+        const mediaId = mediaIds[mIdx];
+        const buf = audioBufferByMediaId.get(mediaId)!;
+        const clipSegs = segmentsByMediaId.get(mediaId) ?? [];
+
+        const asrOut = await transcribeAudioWithOpenSourceThaiAsr({
+          audioBuffer: buf,
+          modelId,
+          detectRetakes: style.pacing.autoDropRetakes,
+          onProgress: (evt) => {
+            const basePct = 22 + Math.round((mIdx / mediaIds.length) * 48);
+            const scaled = Math.min(72, basePct + Math.round((evt.progress / 100) * (48 / mediaIds.length)));
+            emit(evt.stage, scaled, evt.detail);
+          },
+        });
+
+        asrProviderLabel = `${asrOut.modelLabel} (${asrOut.device.toUpperCase()})`;
+
+        for (const chunk of asrOut.chunks) {
+          const sf = mapSourceSecToTimelineFrame(chunk.startSec, clipSegs, fps);
+          const efRaw = mapSourceSecToTimelineFrame(chunk.endSec, clipSegs, fps);
+          if (sf === null) continue;
+          const ef = Math.max(sf + 10, Math.min(totalFrames, efRaw ?? sf + 45));
+          const wordsArr = segmentThaiWords(chunk.text);
+          if (wordsArr.length === 0) continue;
+
+          // Split overly long caption chunks (> 8 Thai words) into crisp 2-part subtitles
+          const maxWords = Math.max(4, style.captionStyle.maxWordsPerLine + 2);
+          for (let offset = 0; offset < wordsArr.length; offset += maxWords) {
+            const slice = wordsArr.slice(offset, offset + maxWords);
+            const fracStart = offset / wordsArr.length;
+            const fracEnd = Math.min(1, (offset + slice.length) / wordsArr.length);
+            const subStart = Math.min(totalFrames - 6, sf + Math.floor((ef - sf) * fracStart));
+            const subEnd = Math.max(subStart + 8, Math.min(totalFrames, sf + Math.ceil((ef - sf) * fracEnd)));
+            const perW = (subEnd - subStart) / Math.max(1, slice.length);
+
+            captions.push({
+              id: clientGenerateId('cap'),
+              startFrame: subStart,
+              endFrame: subEnd,
+              text: slice.join(' '),
+              isRetake: chunk.isRetake,
+              words: slice.map((w, wIdx) => ({
+                word: w,
+                startFrame: Math.min(subEnd - 1, subStart + Math.floor(wIdx * perW)),
+                endFrame: Math.min(
+                  subEnd,
+                  Math.max(subStart + 1, subStart + Math.ceil((wIdx + 1) * perW)),
+                ),
+                isHighlight:
+                  w.length >= 4 &&
+                  (wIdx === 0 || wIdx === Math.floor(slice.length / 2)) &&
+                  !fillerSet.has(w.toLowerCase()),
+                isFiller: fillerSet.has(w.toLowerCase()),
+              })),
+            });
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[88CUT] Open-source ASR fallback to editable caption slots:', err);
+      asrProviderLabel = 'Editable Slots (ASR Fallback)';
+    }
+  }
+
+  // Fallback editable caption slots if clip had no speech audio or ASR couldn't decode
+  if (captions.length === 0) {
+    aRollClips.forEach((clip, idx) => {
+      const sampleText =
+        idx === 0
+          ? `${project.name}`
+          : `ช่วงที่ ${idx + 1} · คลิกแท็บ Captions เพื่อแก้ไข`;
+      const wordsArr = segmentThaiWords(sampleText);
+      const startFrame = clip.timelineStartFrame;
+      const endFrame = clip.timelineStartFrame + clip.durationInFrames;
+      const perWord = (endFrame - startFrame) / Math.max(1, wordsArr.length);
+      captions.push({
+        id: clientGenerateId('cap'),
+        startFrame,
+        endFrame,
+        text: sampleText,
+        words: wordsArr.map((w, wIdx) => ({
+          word: w,
+          startFrame: Math.min(endFrame - 1, startFrame + Math.floor(wIdx * perWord)),
+          endFrame: Math.min(
+            endFrame,
+            Math.max(startFrame + 1, startFrame + Math.ceil((wIdx + 1) * perWord)),
+          ),
+          isHighlight: wIdx === 0,
+          isFiller: false,
+        })),
+      });
+    });
+  }
+
+  // Stage 4: Distribute B-Roll overlays across timeline
+  emit('Placing B-Roll & Transitions', 78, `จัดวาง B-Roll (${bRollMedia.length} คลิป) + Transitions`);
   const bRollOverlays: BRollOverlay[] = [];
   const isCamtStyle = style.captionStyle.preset === 'camt-brand';
 
@@ -371,7 +506,7 @@ export async function runWebAutoEditPipeline(params: {
 
       const sourceStart =
         bm.durationSec > desiredSec + 0.6
-          ? Number((((i * 1.7) % Math.max(0.5, bm.durationSec - desiredSec))).toFixed(2))
+          ? Number(((i * 1.7) % Math.max(0.5, bm.durationSec - desiredSec)).toFixed(2))
           : 0;
       const sourceEnd = Number(Math.min(bm.durationSec || desiredSec, sourceStart + desiredSec).toFixed(2));
 
@@ -392,8 +527,8 @@ export async function runWebAutoEditPipeline(params: {
         sourceEndSec: Math.max(sourceStart + 0.5, sourceEnd),
         timelineStartFrame: startFrame,
         durationInFrames: durFrames,
-        matchReason: `Auto-placed B-Roll: ${bm.name}`,
-        matchScore: 0.86,
+        matchReason: `B-Roll: ${bm.name}`,
+        matchScore: 0.88,
         layout,
         transitionIn: {
           type: brollTr === 'cut' ? 'whip-pan' : brollTr,
@@ -403,164 +538,29 @@ export async function runWebAutoEditPipeline(params: {
     }
   }
 
-  // Stage 4: AI Director (Gemini Free Tier when available, or instant Smart Thai Director)
-  emit('AI Directing Captions, Stickers & Hooks', 68, 'สร้างซับไตเติลไทย ป้ายหัวข้อ และสติ๊กเกอร์อัตโนมัติ');
+  // Stage 5: Smart Chapter Pills & Context-Matched Stickers from Real Thai Transcript
+  emit('Directing Stickers, Pills & SFX', 88, 'วางสติ๊กเกอร์ตามคำพูดไทย + SFX + เพลง BGM Auto-Ducking');
 
-  interface WebAiPlan {
-    hookText?: string;
-    captions?: Array<{ startSec: number; endSec: number; text: string; highlightWords?: string[] }>;
-    chapterPills?: Array<{ atSec: number; text: string }>;
-    stickers?: Array<{ atSec: number; emoji: string; reason?: string }>;
-  }
-
-  let aiProvider = 'local-smart';
-  let aiPlan: WebAiPlan | null = null;
-
-  if (settings.aiProviderMode !== 'offline') {
-    try {
-      const audioBase64 =
-        !scriptText?.trim() && firstAudioBuf ? encodeCompactWavBase64(firstAudioBuf) : undefined;
-      const res = await fetch('/api/ai/director', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          geminiApiKey: settings.geminiApiKey || undefined,
-          model: settings.geminiModel || 'gemini-2.5-flash',
-          projectName: project.name,
-          styleName: style.name,
-          scriptText: scriptText?.trim() || undefined,
-          audioBase64: audioBase64 || undefined,
-          audioMimeType: audioBase64 ? 'audio/wav' : undefined,
-          segmentCount: aRollClips.length,
-          durationSec: totalSec,
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { provider?: string; plan?: WebAiPlan | null };
-        if (data.plan) {
-          aiPlan = data.plan;
-          aiProvider = data.provider || 'gemini-free';
-        }
-      }
-    } catch {
-      // Fallback cleanly to instant local smart director
-    }
-  }
-
-  // Build Captions
-  const captions: CaptionSegment[] = [];
-  const fillerSet = new Set(settings.thaiFillers.map((f) => f.trim().toLowerCase()));
-
-  if (aiPlan?.captions && aiPlan.captions.length > 0) {
-    for (const c of aiPlan.captions) {
-      const startFrame = Math.max(0, Math.min(totalFrames - 6, Math.round(c.startSec * fps)));
-      const endFrame = Math.max(startFrame + 6, Math.min(totalFrames, Math.round(c.endSec * fps)));
-      const wordsArr = segmentThaiWords(c.text);
-      const hiSet = new Set((c.highlightWords ?? []).map((w) => w.trim().toLowerCase()));
-      const span = Math.max(1, endFrame - startFrame);
-      const perWord = span / Math.max(1, wordsArr.length);
-      captions.push({
-        id: clientGenerateId('cap'),
-        startFrame,
-        endFrame,
-        text: c.text,
-        words: wordsArr.map((w, idx) => ({
-          word: w,
-          startFrame: Math.min(endFrame - 1, startFrame + Math.floor(idx * perWord)),
-          endFrame: Math.min(endFrame, Math.max(startFrame + 1, startFrame + Math.ceil((idx + 1) * perWord))),
-          isHighlight: hiSet.has(w.toLowerCase()) || (hiSet.size === 0 && idx === 0 && w.length >= 3),
-          isFiller: fillerSet.has(w.toLowerCase()),
-        })),
-      });
-    }
-  } else if (scriptText?.trim()) {
-    const lines = scriptText
-      .split(/\n+/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const step = totalFrames / Math.max(1, lines.length);
-    lines.forEach((line, i) => {
-      const startFrame = Math.floor(i * step);
-      const endFrame = Math.max(startFrame + 12, Math.floor((i + 1) * step));
-      const wordsArr = segmentThaiWords(line);
-      const perWord = (endFrame - startFrame) / Math.max(1, wordsArr.length);
-      captions.push({
-        id: clientGenerateId('cap'),
-        startFrame,
-        endFrame,
-        text: line,
-        words: wordsArr.map((w, idx) => ({
-          word: w,
-          startFrame: Math.min(endFrame - 1, startFrame + Math.floor(idx * perWord)),
-          endFrame: Math.min(endFrame, Math.max(startFrame + 1, startFrame + Math.ceil((idx + 1) * perWord))),
-          isHighlight: idx === 0 || idx === wordsArr.length - 1,
-          isFiller: fillerSet.has(w.toLowerCase()),
-        })),
-      });
-    });
-  } else {
-    // Clean editable caption slots synced to every speech cut so users can immediately tweak text
-    aRollClips.forEach((clip, idx) => {
-      const sampleText =
-        idx === 0
-          ? `${project.name} · กดแก้ซับไทยได้เลย`
-          : `ช่วงที่ ${idx + 1} · คลิกแท็บ Captions เพื่อพิมพ์ซับ`;
-      const wordsArr = segmentThaiWords(sampleText);
-      const startFrame = clip.timelineStartFrame;
-      const endFrame = clip.timelineStartFrame + clip.durationInFrames;
-      const perWord = (endFrame - startFrame) / Math.max(1, wordsArr.length);
-      captions.push({
-        id: clientGenerateId('cap'),
-        startFrame,
-        endFrame,
-        text: sampleText,
-        words: wordsArr.map((w, wIdx) => ({
-          word: w,
-          startFrame: Math.min(endFrame - 1, startFrame + Math.floor(wIdx * perWord)),
-          endFrame: Math.min(endFrame, Math.max(startFrame + 1, startFrame + Math.ceil((wIdx + 1) * perWord))),
-          isHighlight: wIdx === 0,
-          isFiller: false,
-        })),
-      });
-    });
-  }
-
-  // Stage 5: Pop-Texts / CAMT Orange Chapter Pills
   const popTexts: PopText[] = [];
-  if (aiPlan?.chapterPills && aiPlan.chapterPills.length > 0) {
-    for (const pill of aiPlan.chapterPills.slice(0, 5)) {
-      const sf = Math.max(8, Math.min(totalFrames - 30, Math.round(pill.atSec * fps)));
-      popTexts.push({
-        id: clientGenerateId('pop'),
-        startFrame: sf,
-        endFrame: Math.min(totalFrames, sf + 66),
-        text: pill.text.slice(0, 34),
-        animation: isCamtStyle ? 'camt-pill' : 'spring-pop',
-        xPercent: 50,
-        yPercent: isCamtStyle ? 17 : 24,
-      });
-    }
-  } else if (aRollClips.length > 0) {
-    const pillCount = Math.min(3, Math.max(1, Math.floor(aRollClips.length / 2)));
-    for (let i = 0; i < pillCount; i++) {
-      const targetClip = aRollClips[Math.min(aRollClips.length - 1, i * 2)];
-      const sf = targetClip.timelineStartFrame + 4;
-      const ef = Math.min(totalFrames, sf + Math.min(60, targetClip.durationInFrames));
-      if (ef - sf >= 15) {
-        popTexts.push({
-          id: clientGenerateId('pop'),
-          startFrame: sf,
-          endFrame: ef,
-          text: i === 0 ? `#1 ${project.name.slice(0, 22)}` : `#${i + 1} ไฮไลต์สำคัญ`,
-          animation: isCamtStyle ? 'camt-pill' : 'spring-pop',
-          xPercent: 50,
-          yPercent: isCamtStyle ? 17 : 24,
-        });
-      }
-    }
+  const cleanCaps = captions.filter((c) => !c.isRetake);
+  const pillCount = Math.min(3, Math.max(1, Math.floor(Math.max(cleanCaps.length, aRollClips.length) / 2)));
+  for (let i = 0; i < pillCount; i++) {
+    const cap = cleanCaps[Math.min(cleanCaps.length - 1, Math.floor((i * cleanCaps.length) / pillCount))];
+    const sf = cap ? cap.startFrame + 3 : (aRollClips[i]?.timelineStartFrame ?? 6);
+    const ef = Math.min(totalFrames, sf + 60);
+    if (ef - sf < 15) continue;
+    const shortTopic = (cap?.text ?? project.name).replace(/\s+/g, ' ').trim().slice(0, 22);
+    popTexts.push({
+      id: clientGenerateId('pop'),
+      startFrame: sf,
+      endFrame: ef,
+      text: `#${i + 1} ${shortTopic}`,
+      animation: isCamtStyle ? 'camt-pill' : 'spring-pop',
+      xPercent: 50,
+      yPercent: isCamtStyle ? 17 : 24,
+    });
   }
 
-  // Stage 6: Animated Stickers & Emojis (AI context matched!)
   const stickers: StickerEvent[] = [];
   const cornerSlots: Array<{ x: number; y: number; rot: number }> = [
     { x: 82, y: 24, rot: 10 },
@@ -568,71 +568,45 @@ export async function runWebAutoEditPipeline(params: {
     { x: 80, y: 58, rot: 8 },
     { x: 20, y: 56, rot: -8 },
   ];
-
-  if (aiPlan?.stickers && aiPlan.stickers.length > 0) {
-    aiPlan.stickers.slice(0, 6).forEach((st, idx) => {
-      const sf = Math.max(6, Math.min(totalFrames - 28, Math.round(st.atSec * fps)));
-      const slot = cornerSlots[idx % cornerSlots.length];
-      stickers.push({
-        id: clientGenerateId('stk'),
-        kind: 'emoji',
-        content: st.emoji,
-        startFrame: sf,
-        endFrame: Math.min(totalFrames, sf + 54),
-        xPercent: slot.x,
-        yPercent: slot.y,
-        scale: 1.0,
-        rotation: slot.rot,
-        animation: idx % 2 === 0 ? 'pop-bounce' : 'wiggle',
-      });
+  const stickerSlots = Math.min(5, Math.max(2, Math.floor(totalSec / 3.5)));
+  for (let i = 0; i < stickerSlots; i++) {
+    const sf = Math.min(
+      totalFrames - 30,
+      Math.max(12, Math.round(((i + 0.35) / stickerSlots) * totalFrames)),
+    );
+    const matchingCap =
+      cleanCaps.find((c) => c.startFrame <= sf && c.endFrame >= sf) ??
+      cleanCaps[i % Math.max(1, cleanCaps.length)];
+    const preset = matchStickerForText(matchingCap?.text ?? project.name, i);
+    const slot = cornerSlots[i % cornerSlots.length];
+    stickers.push({
+      id: clientGenerateId('stk'),
+      kind: preset.kind,
+      content: preset.content,
+      startFrame: sf,
+      endFrame: Math.min(totalFrames, sf + 54),
+      xPercent: slot.x,
+      yPercent: slot.y,
+      scale: preset.kind === 'badge' ? 0.9 : 1.0,
+      rotation: slot.rot,
+      animation: preset.defaultAnimation,
+      color: preset.color,
     });
-  } else {
-    const stickerSlots = Math.min(5, Math.max(2, Math.floor(totalSec / 3.5)));
-    for (let i = 0; i < stickerSlots; i++) {
-      const sf = Math.min(
-        totalFrames - 30,
-        Math.max(12, Math.round(((i + 0.4) / stickerSlots) * totalFrames)),
-      );
-      const matchingCap =
-        captions.find((c) => c.startFrame <= sf && c.endFrame >= sf) ?? captions[i % Math.max(1, captions.length)];
-      const preset = matchStickerForText(matchingCap?.text ?? project.name, i);
-      const slot = cornerSlots[i % cornerSlots.length];
-      stickers.push({
-        id: clientGenerateId('stk'),
-        kind: preset.kind,
-        content: preset.content,
-        startFrame: sf,
-        endFrame: Math.min(totalFrames, sf + 54),
-        xPercent: slot.x,
-        yPercent: slot.y,
-        scale: preset.kind === 'badge' ? 0.9 : 1.0,
-        rotation: slot.rot,
-        animation: preset.defaultAnimation,
-        color: preset.color,
-      });
-    }
   }
 
-  // Stage 7: Auto-place Built-in Broadcast SFX + Auto-Ducked BGM (READY TO EXPORT!)
-  emit('Mixing Sound Effects & BGM', 86, 'ใส่ SFX ทุกจุดตัด/สติ๊กเกอร์ + เพลง BGM Auto-Ducking');
+  // Stage 6: Built-in Broadcast SFX + Auto-Ducked BGM
   const vaultAssets = assets.length > 0 ? assets : ALL_BUILTIN_ASSETS;
-  const sfxPool = [
-    ...vaultAssets.filter((a) => a.type === 'sfx'),
-    ...BUILTIN_SFX_ASSETS,
-  ];
-  const bgmPool = [
-    ...vaultAssets.filter((a) => a.type === 'bgm'),
-    ...BUILTIN_BGM_ASSETS,
-  ];
+  const sfxPool = [...vaultAssets.filter((a) => a.type === 'sfx'), ...BUILTIN_SFX_ASSETS];
+  const bgmPool = [...vaultAssets.filter((a) => a.type === 'bgm'), ...BUILTIN_BGM_ASSETS];
 
   const sfxVol = dbToLinear(style.audioRules.sfxVolumeDb);
   const sfxEvents: SfxEvent[] = [];
 
-  // Cold-Open Hook auto-enabled for clips >= 6s (deliverable out of the box!)
   const hookClip = aRollClips[0];
   const hookDurSec = Math.min(2.2, Math.max(1.2, (hookClip.sourceEndSec - hookClip.sourceStartSec) * 0.7));
   const enableHook = totalFrames >= fps * 6;
   const riserSfx = pickBuiltinSfxByTag('hook');
+  const bestHookText = (cleanCaps[0]?.text || project.name).slice(0, 34);
 
   const hookIntro: HookIntro | null = hookClip
     ? {
@@ -641,7 +615,7 @@ export async function runWebAutoEditPipeline(params: {
         sourceClipSrc: hookClip.src,
         sourceStartSec: hookClip.sourceStartSec,
         sourceEndSec: Number((hookClip.sourceStartSec + hookDurSec).toFixed(2)),
-        hookText: (aiPlan?.hookText || project.name).slice(0, 34),
+        hookText: bestHookText,
         sfxAssetId: riserSfx.id,
       }
     : null;
@@ -656,7 +630,6 @@ export async function runWebAutoEditPipeline(params: {
     });
   }
 
-  // Transition SFX on A-Roll scene transitions
   for (let i = 1; i < aRollClips.length; i++) {
     const clip = aRollClips[i];
     if (clip.transitionIn && clip.transitionIn.type !== 'cut') {
@@ -671,7 +644,6 @@ export async function runWebAutoEditPipeline(params: {
     }
   }
 
-  // Transition SFX on B-Roll overlays
   for (const br of bRollOverlays) {
     const tr = br.transitionIn?.type ?? 'whip-pan';
     const sfx = pickSfxForTransition(tr, sfxPool);
@@ -684,7 +656,6 @@ export async function runWebAutoEditPipeline(params: {
     });
   }
 
-  // Ding SFX on chapter pills
   const dingSfx = sfxPool.find((s) => s.tags.includes('pill')) ?? pickBuiltinSfxByTag('pill');
   for (const pt of popTexts) {
     sfxEvents.push({
@@ -696,7 +667,6 @@ export async function runWebAutoEditPipeline(params: {
     });
   }
 
-  // Pop SFX on stickers/emojis
   const popSfx = sfxPool.find((s) => s.tags.includes('sticker')) ?? pickBuiltinSfxByTag('sticker');
   for (const st of stickers) {
     sfxEvents.push({
@@ -708,7 +678,6 @@ export async function runWebAutoEditPipeline(params: {
     });
   }
 
-  // Outro sparkle SFX on CAMT End-Card
   const outroEnabled = Boolean(style.outroEnabled);
   if (outroEnabled) {
     const outroSfx = pickBuiltinSfxByTag('outro');
@@ -721,7 +690,6 @@ export async function runWebAutoEditPipeline(params: {
     });
   }
 
-  // Attach Built-in BGM with Speech Auto-Ducking
   const chosenBgm =
     (isCamtStyle ? bgmPool.find((b) => b.id === 'builtin-bgm-campus') : bgmPool[0]) ?? bgmPool[0];
   const bgmTrack: BgmTrack | null = chosenBgm
@@ -785,6 +753,10 @@ export async function runWebAutoEditPipeline(params: {
     updatedAt: new Date().toISOString(),
   };
 
-  emit('Ready', 100, `ตัดต่อเสร็จพร้อมส่ง (${sfxEvents.length} SFX · ${stickers.length} Stickers · BGM)`);
-  return { project: updatedProject, timeline, provider: aiProvider };
+  emit(
+    'Ready',
+    100,
+    `${asrProviderLabel} · ${captions.length} ซับ · ${sfxEvents.length} SFX · ${stickers.length} Stickers`,
+  );
+  return { project: updatedProject, timeline, provider: asrProviderLabel };
 }

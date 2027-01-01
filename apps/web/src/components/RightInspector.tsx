@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Check,
+  Cpu,
   Eraser,
   Film,
   Image as ImageIcon,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { BUILTIN_SFX_ASSETS, pickBuiltinSfxByTag } from '@/lib/builtin-assets';
 import { BADGE_STICKER_PRESETS, EMOJI_STICKER_PRESETS, type StickerPreset } from '@/lib/stickers';
+import { THAI_ASR_MODELS } from '@/lib/thai-asr-browser';
 import { clientGenerateId, saveMediaBlob } from '@/lib/web-storage';
 import { formatTimecode, getActiveProject, useStudioStore } from '@/store/studio-store';
 import type {
@@ -28,16 +30,17 @@ import type {
   StickerAnimation,
   TransitionType,
 } from '@/types/timeline';
+import { AppleSwitch } from './AppleSwitch';
 
 const TRANSITION_OPTIONS: Array<{ value: TransitionType; label: string }> = [
   { value: 'whip-pan', label: 'Whip Pan' },
-  { value: 'flash', label: 'Light Flash' },
+  { value: 'flash', label: 'Flash' },
   { value: 'zoom-blur', label: 'Zoom Blur' },
   { value: 'slide-up', label: 'Slide Up' },
-  { value: 'glitch', label: 'RGB Glitch' },
-  { value: 'wipe-left', label: 'Wipe Left' },
+  { value: 'glitch', label: 'Glitch' },
+  { value: 'wipe-left', label: 'Wipe' },
   { value: 'cross-dissolve', label: 'Dissolve' },
-  { value: 'cut', label: 'Hard Cut' },
+  { value: 'cut', label: 'Cut' },
 ];
 
 const BG_MODES: Array<{ value: BackgroundRemovalMode; label: string }> = [
@@ -61,12 +64,14 @@ export const RightInspector: React.FC = () => {
   const rightTab = useStudioStore((s) => s.rightTab);
   const activeProject = useStudioStore(getActiveProject);
   const assets = useStudioStore((s) => s.assets);
+  const settings = useStudioStore((s) => s.settings);
   const currentFrame = useStudioStore((s) => s.currentFrame);
   const selectedItem = useStudioStore((s) => s.selectedItem);
 
   const setRightTab = useStudioStore((s) => s.setRightTab);
   const setCurrentFrame = useStudioStore((s) => s.setCurrentFrame);
   const setSelectedItem = useStudioStore((s) => s.setSelectedItem);
+  const setSettingsOpen = useStudioStore((s) => s.setSettingsOpen);
   const mutateTimeline = useStudioStore((s) => s.mutateTimeline);
 
   const [editingWordKey, setEditingWordKey] = useState<string | null>(null);
@@ -87,6 +92,8 @@ export const RightInspector: React.FC = () => {
   const bgmAssets = assets.filter((a) => a.type === 'bgm');
   const sfxAssets = assets.filter((a) => a.type === 'sfx');
   const fontAssets = assets.filter((a) => a.type === 'font');
+  const activeAsr =
+    THAI_ASR_MODELS.find((m) => m.id === settings?.asrEngine) ?? THAI_ASR_MODELS[0];
 
   const fillerCount =
     timeline?.captions.reduce(
@@ -106,11 +113,7 @@ export const RightInspector: React.FC = () => {
       ...tl,
       captions: tl.captions.map((seg) => {
         const words = seg.words.filter((w) => !w.isFiller);
-        return {
-          ...seg,
-          words,
-          text: words.map((w) => w.word).join(' '),
-        };
+        return { ...seg, words, text: words.map((w) => w.word).join(' ') };
       }),
     }));
   }
@@ -132,11 +135,7 @@ export const RightInspector: React.FC = () => {
         const nextWords = trimmed
           ? seg.words.map((w, idx) => (idx === wordIdx ? { ...w, word: trimmed } : w))
           : seg.words.filter((_, idx) => idx !== wordIdx);
-        return {
-          ...seg,
-          words: nextWords,
-          text: nextWords.map((w) => w.word).join(' '),
-        };
+        return { ...seg, words: nextWords, text: nextWords.map((w) => w.word).join(' ') };
       }),
     }));
   }
@@ -299,10 +298,10 @@ export const RightInspector: React.FC = () => {
   };
 
   return (
-    <aside className="w-[320px] shrink-0 bg-panel border-l border-hairline flex flex-col min-h-0 select-none">
-      {/* 4 Segmented Tabs */}
-      <div className="h-10 px-2 border-b border-hairline flex items-center">
-        <div className="w-full grid grid-cols-4 rounded-md bg-elevated border border-hairline p-0.5">
+    <aside className="w-[336px] shrink-0 bg-panel border-l border-hairline flex flex-col min-h-0 select-none">
+      {/* Header Segmented Control */}
+      <div className="h-12 px-3 border-b border-hairline flex items-center">
+        <div className="w-full apple-segmented grid grid-cols-4">
           {(
             [
               ['director', 'Director'],
@@ -315,9 +314,9 @@ export const RightInspector: React.FC = () => {
               key={k}
               type="button"
               onClick={() => setRightTab(k)}
-              className={`py-0.5 text-[11px] font-medium rounded transition-colors ${
+              className={`py-1 text-[11px] font-medium rounded-[7px] transition-all ${
                 rightTab === k
-                  ? 'bg-hover text-ink-primary'
+                  ? 'apple-segmented-active'
                   : 'text-ink-secondary hover:text-ink-primary'
               }`}
             >
@@ -327,19 +326,19 @@ export const RightInspector: React.FC = () => {
         </div>
       </div>
 
-      {/* Contextual Selection Banner: A-Roll Transition */}
+      {/* Contextual Selection Cards */}
       {selectedARoll ? (
-        <div className="p-2.5 bg-elevated border-b border-hairline space-y-2">
+        <div className="p-3 bg-elevated/90 border-b border-hairline space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-accent-blue flex items-center gap-1">
-              <Layers className="w-3.5 h-3.5" strokeWidth={1.5} /> A-Roll Transition
+            <span className="text-[11px] font-semibold text-accent-blue flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5" strokeWidth={1.6} /> Scene Transition
             </span>
             <button
               type="button"
               onClick={() => setSelectedItem(null)}
-              className="text-[10px] text-ink-muted hover:text-ink-primary"
+              className="text-[11px] text-ink-muted hover:text-ink-primary"
             >
-              Close
+              Done
             </button>
           </div>
           <div className="grid grid-cols-4 gap-1">
@@ -363,10 +362,10 @@ export const RightInspector: React.FC = () => {
                     ),
                   }))
                 }
-                className={`py-1 rounded text-[10px] border transition-colors ${
+                className={`py-1 rounded-lg text-[10px] font-medium transition-all ${
                   (selectedARoll.transitionIn?.type ?? 'cut') === opt.value
-                    ? 'bg-accent-blue text-white border-accent-blue'
-                    : 'bg-panel border-hairline text-ink-secondary hover:text-ink-primary'
+                    ? 'bg-accent-blue text-white'
+                    : 'bg-panel border border-hairline text-ink-secondary hover:text-ink-primary'
                 }`}
               >
                 {opt.label}
@@ -376,19 +375,18 @@ export const RightInspector: React.FC = () => {
         </div>
       ) : null}
 
-      {/* Contextual Selection Banner: B-Roll */}
       {selectedBRoll ? (
-        <div className="p-2.5 bg-elevated border-b border-hairline space-y-2">
+        <div className="p-3 bg-elevated/90 border-b border-hairline space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-accent-green flex items-center gap-1">
-              <Film className="w-3.5 h-3.5" strokeWidth={1.5} /> Selected B-Roll
+            <span className="text-[11px] font-semibold text-accent-green flex items-center gap-1.5">
+              <Film className="w-3.5 h-3.5" strokeWidth={1.6} /> Selected B-Roll
             </span>
             <button
               type="button"
               onClick={() => setSelectedItem(null)}
-              className="text-[10px] text-ink-muted hover:text-ink-primary"
+              className="text-[11px] text-ink-muted hover:text-ink-primary"
             >
-              Close
+              Done
             </button>
           </div>
           <div className="flex items-center gap-1.5">
@@ -404,7 +402,7 @@ export const RightInspector: React.FC = () => {
                   ),
                 }))
               }
-              className="h-6 px-2 rounded bg-panel border border-hairline text-[10px] text-ink-primary hover:bg-hover"
+              className="h-7 px-2.5 rounded-lg apple-btn-secondary text-[11px] font-medium"
             >
               {selectedBRoll.layout === 'split-top' ? 'Split-Top' : 'Fullscreen'}
             </button>
@@ -421,7 +419,7 @@ export const RightInspector: React.FC = () => {
                   ),
                 }));
               }}
-              className="flex-1 h-6 px-1.5 rounded bg-panel border border-hairline text-[10px] text-ink-primary outline-none"
+              className="flex-1 h-7 px-2 rounded-lg bg-panel border border-hairline text-[11px] text-ink-primary outline-none"
             >
               {TRANSITION_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -438,20 +436,19 @@ export const RightInspector: React.FC = () => {
                 }));
                 setSelectedItem(null);
               }}
-              className="h-6 px-2 rounded bg-accent-red/15 text-accent-red text-[10px] flex items-center gap-1 hover:bg-accent-red/25"
+              className="h-7 px-2 rounded-lg bg-accent-red/15 text-accent-red hover:bg-accent-red/25"
             >
-              <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
             </button>
           </div>
         </div>
       ) : null}
 
-      {/* Contextual Selection Banner: Sticker */}
       {selectedSticker ? (
-        <div className="p-2.5 bg-elevated border-b border-hairline space-y-2">
+        <div className="p-3 bg-elevated/90 border-b border-hairline space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-accent-amber flex items-center gap-1">
-              <Smile className="w-3.5 h-3.5" strokeWidth={1.5} /> Sticker: {selectedSticker.content}
+            <span className="text-[11px] font-semibold text-accent-amber flex items-center gap-1.5">
+              <Smile className="w-3.5 h-3.5" strokeWidth={1.6} /> Sticker · {selectedSticker.content}
             </span>
             <button
               type="button"
@@ -462,12 +459,12 @@ export const RightInspector: React.FC = () => {
                 }));
                 setSelectedItem(null);
               }}
-              className="text-[10px] text-accent-red hover:underline"
+              className="text-[11px] text-accent-red hover:underline font-medium"
             >
               Delete
             </button>
           </div>
-          <div className="grid grid-cols-5 gap-1">
+          <div className="apple-segmented grid grid-cols-5">
             {STICKER_ANIMS.map((a) => (
               <button
                 key={a.value}
@@ -480,19 +477,19 @@ export const RightInspector: React.FC = () => {
                     ),
                   }))
                 }
-                className={`py-0.5 rounded text-[10px] border ${
+                className={`py-0.5 rounded-[7px] text-[10px] font-medium ${
                   selectedSticker.animation === a.value
-                    ? 'bg-accent-blue text-white border-accent-blue'
-                    : 'bg-panel border-hairline text-ink-secondary'
+                    ? 'apple-segmented-active'
+                    : 'text-ink-secondary'
                 }`}
               >
                 {a.label}
               </button>
             ))}
           </div>
-          <div className="grid grid-cols-3 gap-2 text-[10px] text-ink-secondary">
-            <label className="space-y-0.5">
-              <span>X: {Math.round(selectedSticker.xPercent)}%</span>
+          <div className="grid grid-cols-3 gap-2.5 text-[10px] text-ink-secondary tabular-nums">
+            <label className="space-y-1">
+              <span>X · {Math.round(selectedSticker.xPercent)}%</span>
               <input
                 type="range"
                 min={10}
@@ -506,11 +503,11 @@ export const RightInspector: React.FC = () => {
                     ),
                   }))
                 }
-                className="w-full accent-accent-blue"
+                className="apple-slider"
               />
             </label>
-            <label className="space-y-0.5">
-              <span>Y: {Math.round(selectedSticker.yPercent)}%</span>
+            <label className="space-y-1">
+              <span>Y · {Math.round(selectedSticker.yPercent)}%</span>
               <input
                 type="range"
                 min={12}
@@ -524,11 +521,11 @@ export const RightInspector: React.FC = () => {
                     ),
                   }))
                 }
-                className="w-full accent-accent-blue"
+                className="apple-slider"
               />
             </label>
-            <label className="space-y-0.5">
-              <span>Size: {selectedSticker.scale.toFixed(1)}x</span>
+            <label className="space-y-1">
+              <span>Size · {selectedSticker.scale.toFixed(1)}×</span>
               <input
                 type="range"
                 min={0.5}
@@ -543,26 +540,25 @@ export const RightInspector: React.FC = () => {
                     ),
                   }))
                 }
-                className="w-full accent-accent-blue"
+                className="apple-slider"
               />
             </label>
           </div>
         </div>
       ) : null}
 
-      {/* Contextual Selection Banner: SFX */}
       {selectedSfx ? (
-        <div className="p-2.5 bg-elevated border-b border-hairline space-y-2">
+        <div className="p-3 bg-elevated/90 border-b border-hairline space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-accent-amber flex items-center gap-1">
-              <Volume2 className="w-3.5 h-3.5" strokeWidth={1.5} /> Selected SFX
+            <span className="text-[11px] font-semibold text-accent-amber flex items-center gap-1.5">
+              <Volume2 className="w-3.5 h-3.5" strokeWidth={1.6} /> Selected SFX
             </span>
             <button
               type="button"
               onClick={() => setSelectedItem(null)}
-              className="text-[10px] text-ink-muted hover:text-ink-primary"
+              className="text-[11px] text-ink-muted hover:text-ink-primary"
             >
-              Close
+              Done
             </button>
           </div>
           <div className="flex items-center gap-1.5">
@@ -578,7 +574,7 @@ export const RightInspector: React.FC = () => {
                   ),
                 }));
               }}
-              className="flex-1 h-6 px-1.5 rounded bg-panel border border-hairline text-[11px] text-ink-primary outline-none"
+              className="flex-1 h-7 px-2 rounded-lg bg-panel border border-hairline text-[11px] text-ink-primary outline-none"
             >
               {sfxAssets.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -595,63 +591,59 @@ export const RightInspector: React.FC = () => {
                 }));
                 setSelectedItem(null);
               }}
-              className="h-6 px-2 rounded bg-accent-red/15 text-accent-red text-[10px] hover:bg-accent-red/25"
+              className="h-7 px-2 rounded-lg bg-accent-red/15 text-accent-red hover:bg-accent-red/25"
             >
-              <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
             </button>
           </div>
         </div>
       ) : null}
 
-      {/* Main Inspector Body */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      {/* Main Inspector Scroll Area */}
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
         {!timeline || timeline.aRollClips.length === 0 ? (
-          <div className="py-10 text-center text-[11px] text-ink-muted leading-relaxed">
-            เพิ่มคลิปทางซ้ายแล้วกด <strong className="text-ink-secondary">Auto-Edit พร้อมส่ง</strong>
-            <br />
-            เพื่อเปิดใช้งาน AI ตัดพื้นหลัง, Transitions, Stickers, SFX และซับไทย
+          <div className="py-12 px-4 text-center space-y-2">
+            <div className="text-[13px] font-semibold text-ink-primary">Ready to Direct</div>
+            <p className="text-[11px] text-ink-muted leading-relaxed">
+              เพิ่มคลิปทางซ้ายแล้วกด <strong className="text-ink-secondary">Auto-Edit พร้อมส่ง</strong>{' '}
+              เพื่อใช้งาน AI ตัดพื้นหลัง, Transitions, Stickers, SFX และซับไทย OpenThai2.1
+            </p>
           </div>
         ) : null}
 
         {/* DIRECTOR TAB */}
         {rightTab === 'director' && timeline && timeline.aRollClips.length > 0 ? (
-          <div className="space-y-3">
-            {/* 1. AI Video Background Removal Card */}
-            <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-semibold text-ink-primary flex items-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5 text-accent-blue" strokeWidth={1.5} />
-                  AI ตัดพื้นหลังคลิป
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
+          <div className="space-y-3.5">
+            {/* 1. AI Background Removal (macOS Settings Grouped Card) */}
+            <div className="apple-card p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="h-6 w-6 rounded-lg bg-accent-blue/15 text-accent-blue flex items-center justify-center">
+                    <UserCheck className="w-3.5 h-3.5" strokeWidth={1.7} />
+                  </div>
+                  <div>
+                    <div className="text-[12px] font-semibold text-ink-primary">
+                      AI ตัดพื้นหลังคลิป
+                    </div>
+                    <div className="text-[10px] text-ink-muted">MediaPipe Real-Time Cutout</div>
+                  </div>
+                </div>
+                <AppleSwitch
+                  checked={bgCfg.enabled}
+                  color="blue"
+                  ariaLabel="Toggle AI Background Removal"
+                  onChange={(next) =>
                     mutateTimeline((tl) => ({
                       ...tl,
-                      meta: {
-                        ...tl.meta,
-                        bgRemoval: {
-                          ...bgCfg,
-                          enabled: !bgCfg.enabled,
-                        },
-                      },
+                      meta: { ...tl.meta, bgRemoval: { ...bgCfg, enabled: next } },
                     }))
                   }
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                    bgCfg.enabled
-                      ? 'bg-accent-blue text-white'
-                      : 'bg-panel text-ink-secondary border border-hairline'
-                  }`}
-                >
-                  {bgCfg.enabled ? 'ON' : 'OFF'}
-                </button>
+                />
               </div>
-              <p className="text-[10px] text-ink-muted">
-                ใช้ MediaPipe AI ตัดฉากหลังคนพูดในเบราว์เซอร์แบบเรียลไทม์ + ฝังลงไฟล์ Export
-              </p>
+
               {bgCfg.enabled ? (
-                <div className="space-y-2 pt-1">
-                  <div className="grid grid-cols-3 gap-1">
+                <div className="space-y-2.5 pt-2 border-t border-hairline">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {BG_MODES.map((m) => (
                       <button
                         key={m.value}
@@ -665,7 +657,7 @@ export const RightInspector: React.FC = () => {
                             },
                           }))
                         }
-                        className={`py-1 px-1 rounded text-[10px] font-medium border truncate ${
+                        className={`py-1.5 px-1.5 rounded-lg text-[10px] font-medium border truncate transition-all ${
                           bgCfg.mode === m.value
                             ? 'bg-accent-blue text-white border-accent-blue'
                             : 'bg-panel border-hairline text-ink-secondary hover:text-ink-primary'
@@ -679,7 +671,7 @@ export const RightInspector: React.FC = () => {
                   {bgCfg.mode === 'blur' ? (
                     <label className="block space-y-1">
                       <div className="flex justify-between text-[10px] text-ink-secondary tabular-nums">
-                        <span>Blur Strength</span>
+                        <span>Bokeh Blur</span>
                         <span>{bgCfg.blurAmount}px</span>
                       </div>
                       <input
@@ -696,14 +688,14 @@ export const RightInspector: React.FC = () => {
                             },
                           }))
                         }
-                        className="w-full accent-accent-blue"
+                        className="apple-slider"
                       />
                     </label>
                   ) : null}
 
                   {bgCfg.mode === 'solid' ? (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-ink-secondary">Background Color</span>
+                      <span className="text-[11px] text-ink-secondary">Background Color</span>
                       <input
                         type="color"
                         value={bgCfg.solidColor}
@@ -716,15 +708,15 @@ export const RightInspector: React.FC = () => {
                             },
                           }))
                         }
-                        className="h-6 w-10 rounded bg-panel border border-hairline cursor-pointer"
+                        className="h-6 w-11 rounded-md bg-panel border border-hairline cursor-pointer"
                       />
                     </div>
                   ) : null}
 
                   {bgCfg.mode === 'custom-image' ? (
-                    <label className="flex items-center justify-center gap-1.5 h-7 rounded bg-panel border border-dashed border-hairline hover:bg-hover text-[10px] text-ink-primary cursor-pointer">
-                      <ImageIcon className="w-3 h-3" strokeWidth={1.5} />
-                      <span>{bgCfg.customBgUrl ? 'เปลี่ยนภาพพื้นหลัง' : 'อัปโหลดภาพพื้นหลังใหม่'}</span>
+                    <label className="flex items-center justify-center gap-1.5 h-8 rounded-lg bg-panel border border-dashed border-hairline hover:bg-hover text-[11px] text-ink-primary cursor-pointer transition-colors">
+                      <ImageIcon className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.6} />
+                      <span>{bgCfg.customBgUrl ? 'เปลี่ยนภาพพื้นหลัง' : 'เลือกภาพพื้นหลัง'}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -757,35 +749,35 @@ export const RightInspector: React.FC = () => {
                           },
                         }))
                       }
-                      className="w-full accent-accent-blue"
+                      className="apple-slider"
                     />
                   </label>
                 </div>
               ) : null}
             </div>
 
-            {/* 2. Transitions Pack */}
-            <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2">
+            {/* 2. Transitions */}
+            <div className="apple-card p-3 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium text-ink-primary flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.5} />
-                  Transitions ทั้งคลิป
+                <span className="text-[12px] font-semibold text-ink-primary flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.6} />
+                  Transitions
                 </span>
                 <button
                   type="button"
                   onClick={() => applyTransitionToAll('auto-mix')}
-                  className="px-2 py-0.5 rounded bg-panel border border-hairline hover:bg-hover text-[10px] text-accent-blue font-medium"
+                  className="px-2.5 py-0.5 rounded-full bg-accent-blue/15 text-accent-blue hover:bg-accent-blue/25 text-[10px] font-semibold transition-colors"
                 >
                   Auto Mix
                 </button>
               </div>
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-4 gap-1.5">
                 {TRANSITION_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
                     onClick={() => applyTransitionToAll(opt.value)}
-                    className="py-1 px-1 rounded bg-panel border border-hairline hover:bg-hover text-[10px] text-ink-secondary hover:text-ink-primary truncate"
+                    className="py-1.5 px-1 rounded-lg bg-panel border border-hairline hover:bg-hover text-[10px] font-medium text-ink-secondary hover:text-ink-primary truncate transition-colors"
                   >
                     {opt.label}
                   </button>
@@ -793,58 +785,90 @@ export const RightInspector: React.FC = () => {
               </div>
             </div>
 
-            {/* 3. Cold-Open Hook */}
-            {timeline.hookIntro ? (
-              <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-medium text-ink-primary flex items-center gap-1.5">
-                    <Scissors className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.5} />
-                    Cold-Open Hook
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      mutateTimeline((tl) => ({
-                        ...tl,
-                        hookIntro: tl.hookIntro
-                          ? { ...tl.hookIntro, enabled: !tl.hookIntro.enabled }
-                          : null,
-                      }))
-                    }
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                      timeline.hookIntro.enabled
-                        ? 'bg-accent-blue text-white'
-                        : 'bg-panel text-ink-secondary border border-hairline'
-                    }`}
-                  >
-                    {timeline.hookIntro.enabled ? 'ON' : 'OFF'}
-                  </button>
+            {/* 3. Cold-Open Hook & End-Card */}
+            <div className="apple-card divide-y divide-hairline">
+              {timeline.hookIntro ? (
+                <div className="p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-medium text-ink-primary flex items-center gap-1.5">
+                      <Scissors className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.6} />
+                      Cold-Open Hook
+                    </span>
+                    <AppleSwitch
+                      checked={timeline.hookIntro.enabled}
+                      color="green"
+                      ariaLabel="Toggle Cold-Open Hook"
+                      onChange={(next) =>
+                        mutateTimeline((tl) => ({
+                          ...tl,
+                          hookIntro: tl.hookIntro ? { ...tl.hookIntro, enabled: next } : null,
+                        }))
+                      }
+                    />
+                  </div>
+                  {timeline.hookIntro.enabled ? (
+                    <input
+                      value={timeline.hookIntro.hookText}
+                      onChange={(e) =>
+                        mutateTimeline((tl) => ({
+                          ...tl,
+                          hookIntro: tl.hookIntro
+                            ? { ...tl.hookIntro, hookText: e.target.value }
+                            : null,
+                        }))
+                      }
+                      placeholder="หัวข้อเปิดคลิป..."
+                      className="w-full h-8 px-2.5 rounded-lg bg-panel border border-hairline text-[11px] text-ink-primary outline-none focus:border-accent-blue"
+                    />
+                  ) : null}
                 </div>
-                {timeline.hookIntro.enabled ? (
-                  <input
-                    value={timeline.hookIntro.hookText}
-                    onChange={(e) =>
-                      mutateTimeline((tl) => ({
-                        ...tl,
-                        hookIntro: tl.hookIntro
-                          ? { ...tl.hookIntro, hookText: e.target.value }
-                          : null,
-                      }))
-                    }
-                    placeholder="หัวข้อเปิดคลิป..."
-                    className="w-full h-7 px-2 rounded bg-panel border border-hairline text-[11px] text-ink-primary outline-none focus:border-accent-blue"
-                  />
-                ) : null}
-              </div>
-            ) : null}
+              ) : null}
 
-            {/* 4. Caption Style & Font */}
-            <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2">
-              <div className="text-[12px] font-medium text-ink-primary flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.5} />
-                สไตล์ซับไตเติล &amp; ฟอนต์
+              <div className="p-3 flex items-center justify-between">
+                <span className="text-[12px] font-medium text-ink-primary flex items-center gap-1.5">
+                  <Mic className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.6} />
+                  Voice Polish (EQ + Comp)
+                </span>
+                <AppleSwitch
+                  checked={timeline.meta.vocalPolish}
+                  color="green"
+                  ariaLabel="Toggle Voice Polish"
+                  onChange={(next) =>
+                    mutateTimeline((tl) => ({
+                      ...tl,
+                      meta: { ...tl.meta, vocalPolish: next },
+                    }))
+                  }
+                />
               </div>
-              <div className="grid grid-cols-2 gap-1">
+
+              <div className="p-3 flex items-center justify-between">
+                <span className="text-[12px] font-medium text-ink-primary">
+                  CAMT Logo End-Card (1.5s)
+                </span>
+                <AppleSwitch
+                  checked={Boolean(timeline.outroCard?.enabled)}
+                  color="green"
+                  ariaLabel="Toggle CAMT End-Card"
+                  onChange={(next) =>
+                    mutateTimeline((tl) => ({
+                      ...tl,
+                      outroCard: tl.outroCard
+                        ? { ...tl.outroCard, enabled: next }
+                        : { enabled: next, durationFrames: 45, imageSrc: '/brand/camt-logo.png' },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            {/* 4. Caption Typography */}
+            <div className="apple-card p-3 space-y-2.5">
+              <div className="text-[12px] font-semibold text-ink-primary flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.6} />
+                Typography &amp; Captions
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     ['camt-brand', 'CAMT Brand'],
@@ -875,7 +899,7 @@ export const RightInspector: React.FC = () => {
                         },
                       }))
                     }
-                    className={`py-1 px-2 rounded text-[11px] border text-left ${
+                    className={`py-1.5 px-2.5 rounded-lg text-[11px] font-medium border text-left transition-all ${
                       (timeline.meta.captionStyle?.preset ?? 'camt-brand') === preset
                         ? 'bg-accent-blue text-white border-accent-blue'
                         : 'bg-panel border-hairline text-ink-secondary hover:text-ink-primary'
@@ -906,7 +930,7 @@ export const RightInspector: React.FC = () => {
                     },
                   }))
                 }
-                className="w-full h-7 px-2 rounded bg-panel border border-hairline text-[11px] text-ink-primary outline-none"
+                className="w-full h-8 px-2.5 rounded-lg bg-panel border border-hairline text-[11px] text-ink-primary outline-none"
               >
                 <option value="LINE Seed Sans TH">LINE Seed Sans TH (Official)</option>
                 <option value="CMU">CMU Font (Official 2025)</option>
@@ -919,15 +943,15 @@ export const RightInspector: React.FC = () => {
               </select>
             </div>
 
-            {/* 5. BGM + Voice Polish + CAMT Outro */}
-            <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2.5">
+            {/* 5. BGM Selector */}
+            <div className="apple-card p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium text-ink-primary flex items-center gap-1.5">
-                  <Music className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.5} />
-                  เพลงพื้นหลัง BGM
+                <span className="text-[12px] font-semibold text-ink-primary flex items-center gap-1.5">
+                  <Music className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.6} />
+                  Background Music
                 </span>
-                <span className="text-[10px] text-ink-muted tabular-nums">
-                  {timeline.bgmTrack?.bpm ? `${timeline.bgmTrack.bpm} BPM` : 'Off'}
+                <span className="text-[10px] text-accent-blue font-medium tabular-nums">
+                  {timeline.bgmTrack?.bpm ? `${timeline.bgmTrack.bpm} BPM` : 'Muted'}
                 </span>
               </div>
               <select
@@ -951,7 +975,7 @@ export const RightInspector: React.FC = () => {
                       : null,
                   }));
                 }}
-                className="w-full h-7 px-2 rounded bg-panel border border-hairline text-[11px] text-ink-primary outline-none"
+                className="w-full h-8 px-2.5 rounded-lg bg-panel border border-hairline text-[11px] text-ink-primary outline-none"
               >
                 <option value="">ปิดเพลง BGM</option>
                 {bgmAssets.map((b) => (
@@ -960,63 +984,18 @@ export const RightInspector: React.FC = () => {
                   </option>
                 ))}
               </select>
-
-              <div className="flex items-center justify-between pt-1 border-t border-hairline">
-                <span className="text-[11px] text-ink-primary flex items-center gap-1.5">
-                  <Mic className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.5} />
-                  Voice Polish (EQ + Comp)
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    mutateTimeline((tl) => ({
-                      ...tl,
-                      meta: { ...tl.meta, vocalPolish: !tl.meta.vocalPolish },
-                    }))
-                  }
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                    timeline.meta.vocalPolish
-                      ? 'bg-accent-green text-black'
-                      : 'bg-panel text-ink-secondary border border-hairline'
-                  }`}
-                >
-                  {timeline.meta.vocalPolish ? 'ON' : 'OFF'}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between pt-1 border-t border-hairline">
-                <span className="text-[11px] text-ink-primary">CAMT Logo End-Card (1.5s)</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    mutateTimeline((tl) => ({
-                      ...tl,
-                      outroCard: tl.outroCard
-                        ? { ...tl.outroCard, enabled: !tl.outroCard.enabled }
-                        : { enabled: true, durationFrames: 45, imageSrc: '/brand/camt-logo.png' },
-                    }))
-                  }
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                    timeline.outroCard?.enabled
-                      ? 'bg-accent-blue text-white'
-                      : 'bg-panel text-ink-secondary border border-hairline'
-                  }`}
-                >
-                  {timeline.outroCard?.enabled ? 'ON' : 'OFF'}
-                </button>
-              </div>
             </div>
           </div>
         ) : null}
 
-        {/* STICKERS & EMOJIS TAB */}
+        {/* STICKERS TAB */}
         {rightTab === 'stickers' && timeline && timeline.aRollClips.length > 0 ? (
           <div className="space-y-3">
             <div className="text-[11px] text-ink-secondary">
-              คลิกเพื่อวางสติ๊กเกอร์ที่ตำแหน่ง Playhead ({formatTimecode(currentFrame, fps)}) พร้อมเสียง Pop อัตโนมัติ
+              คลิกเพื่อวางตรง Playhead ({formatTimecode(currentFrame, fps)}) พร้อมเสียง Pop อัตโนมัติ
             </div>
 
-            <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2">
+            <div className="apple-card p-3 space-y-2">
               <div className="text-[11px] font-semibold text-ink-primary">Reaction Emojis</div>
               <div className="grid grid-cols-6 gap-1.5">
                 {EMOJI_STICKER_PRESETS.map((em) => (
@@ -1025,7 +1004,7 @@ export const RightInspector: React.FC = () => {
                     type="button"
                     onClick={() => insertStickerAtPlayhead(em)}
                     title={em.label}
-                    className="h-9 rounded-md bg-panel hover:bg-hover border border-hairline text-[20px] flex items-center justify-center transition-transform active:scale-90"
+                    className="h-9 rounded-lg bg-panel hover:bg-hover border border-hairline text-[20px] flex items-center justify-center transition-transform active:scale-90"
                   >
                     {em.content}
                   </button>
@@ -1033,7 +1012,7 @@ export const RightInspector: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-lg bg-elevated border border-hairline p-2.5 space-y-2">
+            <div className="apple-card p-3 space-y-2">
               <div className="text-[11px] font-semibold text-ink-primary">Motion Badges</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {BADGE_STICKER_PRESETS.map((bd) => (
@@ -1041,7 +1020,7 @@ export const RightInspector: React.FC = () => {
                     key={bd.id}
                     type="button"
                     onClick={() => insertStickerAtPlayhead(bd)}
-                    className="h-8 px-2 rounded-md text-white text-[11px] font-bold flex items-center justify-center border border-white/25 hover:opacity-90 active:scale-95 transition-transform"
+                    className="h-8 px-2 rounded-lg text-white text-[11px] font-bold flex items-center justify-center border border-white/25 hover:brightness-110 active:scale-95 transition-all"
                     style={{ backgroundColor: bd.color || '#EA580C' }}
                   >
                     {bd.content}
@@ -1050,7 +1029,6 @@ export const RightInspector: React.FC = () => {
               </div>
             </div>
 
-            {/* Placed Stickers List */}
             <div className="space-y-1.5">
               <div className="text-[11px] font-medium text-ink-secondary">
                 บนไทม์ไลน์ ({(timeline.stickers ?? []).length})
@@ -1062,7 +1040,7 @@ export const RightInspector: React.FC = () => {
                     setSelectedItem({ kind: 'sticker', id: st.id });
                     setCurrentFrame(st.startFrame + hookOffset);
                   }}
-                  className="rounded-md bg-elevated border border-hairline px-2.5 py-1.5 flex items-center justify-between cursor-pointer hover:bg-hover"
+                  className="apple-card px-2.5 py-1.5 flex items-center justify-between cursor-pointer hover:bg-hover/80"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-[15px]">{st.content}</span>
@@ -1081,7 +1059,7 @@ export const RightInspector: React.FC = () => {
                     }}
                     className="p-1 text-ink-muted hover:text-accent-red"
                   >
-                    <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                   </button>
                 </div>
               ))}
@@ -1093,28 +1071,28 @@ export const RightInspector: React.FC = () => {
         {rightTab === 'sfx' && timeline && timeline.aRollClips.length > 0 ? (
           <div className="space-y-3">
             <div className="text-[11px] text-ink-secondary">
-              คลัง Sound Effect สำเร็จรูป (กดฟังหรือกดใส่ตรง Playhead {formatTimecode(currentFrame, fps)})
+              คลัง Sound Effect สำเร็จรูป (ใส่ตรง {formatTimecode(currentFrame, fps)})
             </div>
 
             <div className="space-y-1.5">
               {(sfxAssets.length > 0 ? sfxAssets : BUILTIN_SFX_ASSETS).map((sfx) => (
                 <div
                   key={sfx.id}
-                  className="rounded-md bg-elevated border border-hairline px-2.5 py-1.5 flex items-center justify-between gap-2"
+                  className="apple-card px-2.5 py-2 flex items-center justify-between gap-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() => playSfxPreview(sfx.url)}
-                      className="h-6 w-6 rounded bg-panel border border-hairline flex items-center justify-center text-ink-primary hover:bg-hover shrink-0"
+                      className="h-7 w-7 rounded-full bg-panel border border-hairline flex items-center justify-center text-ink-primary hover:bg-hover shrink-0"
                     >
-                      <Play className="w-3 h-3" strokeWidth={1.5} />
+                      <Play className="w-3 h-3 ml-0.5" strokeWidth={1.7} />
                     </button>
                     <div className="min-w-0">
                       <div className="text-[11px] font-medium text-ink-primary truncate">
                         {sfx.name}
                       </div>
-                      <div className="text-[10px] text-ink-muted tabular-nums">
+                      <div className="text-[10px] text-ink-muted">
                         {sfx.tags.slice(0, 2).join(' · ')}
                       </div>
                     </div>
@@ -1122,9 +1100,9 @@ export const RightInspector: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => insertSfxAtPlayhead(sfx.id, sfx.url)}
-                    className="h-6 px-2 rounded bg-accent-blue text-white text-[10px] font-medium flex items-center gap-1 hover:bg-accent-blue/90 shrink-0"
+                    className="h-7 px-2.5 rounded-lg apple-btn-primary text-[10px] font-semibold flex items-center gap-1 shrink-0"
                   >
-                    <Plus className="w-3 h-3" strokeWidth={1.75} /> ใส่
+                    <Plus className="w-3 h-3" strokeWidth={1.8} /> ใส่
                   </button>
                 </div>
               ))}
@@ -1143,7 +1121,7 @@ export const RightInspector: React.FC = () => {
                       setSelectedItem({ kind: 'sfx', id: ev.id });
                       setCurrentFrame(ev.startFrame + hookOffset);
                     }}
-                    className="rounded-md bg-elevated border border-hairline px-2.5 py-1 flex items-center justify-between cursor-pointer hover:bg-hover text-[11px]"
+                    className="apple-card px-2.5 py-1.5 flex items-center justify-between cursor-pointer hover:bg-hover/80 text-[11px]"
                   >
                     <span className="truncate text-ink-primary">{asset?.name ?? 'SFX'}</span>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1161,7 +1139,7 @@ export const RightInspector: React.FC = () => {
                         }}
                         className="text-ink-muted hover:text-accent-red"
                       >
-                        <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                       </button>
                     </div>
                   </div>
@@ -1173,30 +1151,50 @@ export const RightInspector: React.FC = () => {
 
         {/* CAPTIONS TAB */}
         {rightTab === 'captions' && timeline && timeline.aRollClips.length > 0 ? (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
+            {/* Open-Source ASR Attribution Pill */}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="w-full apple-card px-3 py-2 flex items-center justify-between text-left hover:bg-hover/80 transition-colors"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Cpu className="w-3.5 h-3.5 text-accent-green shrink-0" strokeWidth={1.7} />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-ink-primary truncate">
+                    {activeAsr.label}
+                  </div>
+                  <div className="text-[10px] text-ink-muted">
+                    {activeAsr.rankBadge} · {activeAsr.cerText} · Free Open-Source
+                  </div>
+                </div>
+              </div>
+              <span className="text-[10px] text-accent-blue font-medium shrink-0">Change</span>
+            </button>
+
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={trimAllFillers}
                 disabled={fillerCount === 0}
-                className="flex-1 h-7 rounded-md bg-elevated border border-hairline hover:bg-hover disabled:opacity-40 text-[10px] font-medium text-ink-primary flex items-center justify-center gap-1"
+                className="flex-1 h-8 rounded-lg apple-btn-secondary disabled:opacity-40 text-[11px] font-medium flex items-center justify-center gap-1"
               >
-                <Eraser className="w-3 h-3 text-accent-amber" strokeWidth={1.5} />
-                <span>Trim Fillers ({fillerCount})</span>
+                <Eraser className="w-3.5 h-3.5 text-accent-amber" strokeWidth={1.6} />
+                <span>Fillers ({fillerCount})</span>
               </button>
               <button
                 type="button"
                 onClick={keepLastTakeOnly}
                 disabled={retakeCount === 0}
-                className="flex-1 h-7 rounded-md bg-elevated border border-hairline hover:bg-hover disabled:opacity-40 text-[10px] font-medium text-ink-primary flex items-center justify-center gap-1"
+                className="flex-1 h-8 rounded-lg apple-btn-secondary disabled:opacity-40 text-[11px] font-medium flex items-center justify-center gap-1"
               >
-                <Check className="w-3 h-3 text-accent-green" strokeWidth={1.5} />
+                <Check className="w-3.5 h-3.5 text-accent-green" strokeWidth={1.6} />
                 <span>Last Take ({retakeCount})</span>
               </button>
             </div>
 
             <div className="text-[10px] text-ink-muted">
-              คลิกคำเพื่อกระโดดไปเฟรมนั้น · ดับเบิลคลิกเพื่อแก้คำสะกดไทยทันที
+              คลิกคำ = ไปเฟรมนั้น · ดับเบิลคลิก = แก้คำสะกดไทย · คลิกขวา = เน้นสี
             </div>
 
             <div className="space-y-2">
@@ -1206,10 +1204,10 @@ export const RightInspector: React.FC = () => {
                 return (
                   <div
                     key={seg.id}
-                    className={`rounded-lg p-2 border transition-colors ${
+                    className={`rounded-xl p-2.5 border transition-colors ${
                       isActive
-                        ? 'bg-accent-blue/10 border-accent-blue/50'
-                        : 'bg-elevated border-hairline'
+                        ? 'bg-accent-blue/12 border-accent-blue/50'
+                        : 'apple-card'
                     }`}
                   >
                     <div className="flex items-center justify-between text-[10px] text-ink-muted font-mono tabular-nums mb-1.5">
@@ -1224,7 +1222,7 @@ export const RightInspector: React.FC = () => {
                         }
                         className="hover:text-accent-red"
                       >
-                        <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                        <Trash2 className="w-3 h-3" strokeWidth={1.6} />
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-1">
@@ -1242,7 +1240,7 @@ export const RightInspector: React.FC = () => {
                                 if (e.key === 'Enter') commitWordEdit(seg.id, idx);
                                 if (e.key === 'Escape') setEditingWordKey(null);
                               }}
-                              className="h-6 px-1.5 rounded bg-panel border border-accent-blue text-[12px] text-ink-primary outline-none w-24"
+                              className="h-6 px-2 rounded-md bg-panel border border-accent-blue text-[12px] text-ink-primary outline-none w-24"
                             />
                           );
                         }
@@ -1259,8 +1257,7 @@ export const RightInspector: React.FC = () => {
                               e.preventDefault();
                               toggleWordHighlight(seg.id, idx);
                             }}
-                            title="คลิก = ไปที่เฟรม · ดับเบิลคลิก = แก้คำ · คลิกขวา = เน้นสี"
-                            className={`px-1.5 py-0.5 rounded text-[12px] transition-colors ${
+                            className={`px-1.5 py-0.5 rounded-md text-[12px] transition-colors ${
                               w.isHighlight
                                 ? 'bg-accent-amber/20 text-accent-amber font-semibold'
                                 : 'bg-panel/80 text-ink-primary hover:bg-hover'

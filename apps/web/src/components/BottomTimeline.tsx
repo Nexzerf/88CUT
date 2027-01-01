@@ -5,7 +5,7 @@ import { ZoomIn, ZoomOut } from 'lucide-react';
 import { formatTimecode, getActiveProject, useStudioStore } from '@/store/studio-store';
 import { createEmptyTimeline } from '@/types/timeline';
 
-const LABEL_COL_WIDTH = 122;
+const LABEL_COL_WIDTH = 132;
 
 export const BottomTimeline: React.FC = () => {
   const activeProject = useStudioStore(getActiveProject);
@@ -17,7 +17,7 @@ export const BottomTimeline: React.FC = () => {
   const setTimelineZoom = useStudioStore((s) => s.setTimelineZoom);
   const setSelectedItem = useStudioStore((s) => s.setSelectedItem);
 
-  const [height, setHeight] = useState(210);
+  const [height, setHeight] = useState(218);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
   const timeline = useMemo(
@@ -49,8 +49,7 @@ export const BottomTimeline: React.FC = () => {
     const startY = e.clientY;
     const startH = height;
     const onMove = (ev: MouseEvent) => {
-      const next = Math.max(165, Math.min(360, startH + (startY - ev.clientY)));
-      setHeight(next);
+      setHeight(Math.max(170, Math.min(360, startH + (startY - ev.clientY))));
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
@@ -91,12 +90,12 @@ export const BottomTimeline: React.FC = () => {
   const stickers = timeline.stickers ?? [];
 
   const tracks = [
-    { key: 's1', label: 'S1 · Stickers' },
-    { key: 'v2', label: 'V2 · B-Roll' },
-    { key: 'v1', label: 'V1 · A-Roll' },
-    { key: 't1', label: 'T1 · Captions' },
-    { key: 'a1', label: 'A1 · SFX' },
-    { key: 'a2', label: 'A2 · BGM' },
+    { key: 's1', label: 'Stickers', dot: 'bg-accent-amber' },
+    { key: 'v2', label: 'B-Roll', dot: 'bg-accent-green' },
+    { key: 'v1', label: 'A-Roll', dot: 'bg-accent-blue' },
+    { key: 't1', label: 'Captions', dot: 'bg-ink-secondary' },
+    { key: 'a1', label: 'SFX', dot: 'bg-accent-amber' },
+    { key: 'a2', label: 'BGM', dot: 'bg-accent-blue/60' },
   ];
 
   return (
@@ -104,66 +103,75 @@ export const BottomTimeline: React.FC = () => {
       style={{ height }}
       className="shrink-0 bg-panel border-t border-hairline flex flex-col select-none relative"
     >
+      {/* Subtle Top Drag Handle */}
       <div
         onMouseDown={startResize}
         title="Drag to resize timeline"
         className="h-1 w-full cursor-ns-resize hover:bg-accent-blue/60 transition-colors absolute top-0 left-0 z-20"
       />
 
-      {/* Timeline Mini Toolbar */}
-      <div className="h-7 px-3 border-b border-hairline flex items-center justify-between text-[11px] text-ink-secondary">
+      {/* Apple Magnetic Timeline Header Bar */}
+      <div className="h-8 px-4 border-b border-hairline flex items-center justify-between text-[11px] text-ink-secondary">
         <div className="flex items-center gap-3 tabular-nums">
-          <span className="font-mono text-ink-primary">{formatTimecode(currentFrame, fps)}</span>
+          <span className="font-mono font-medium text-ink-primary">
+            {formatTimecode(currentFrame, fps)}
+          </span>
+          <span className="text-ink-muted">·</span>
           <span>
             {timeline.aRollClips.length} A-Roll · {timeline.bRollOverlays.length} B-Roll ·{' '}
             {stickers.length} Stickers · {timeline.sfxEvents.length} SFX
           </span>
           {timeline.bgmTrack?.bpm ? (
-            <span className="text-accent-blue">{timeline.bgmTrack.bpm} BPM</span>
+            <span className="px-2 py-0.5 rounded-full bg-accent-blue/12 text-accent-blue text-[10px] font-medium">
+              {timeline.bgmTrack.bpm} BPM Grid
+            </span>
           ) : null}
           {timeline.meta.bgRemoval?.enabled ? (
-            <span className="text-accent-green">AI BG Cut ON</span>
+            <span className="px-2 py-0.5 rounded-full bg-accent-green/15 text-accent-green text-[10px] font-medium">
+              AI BG Cut
+            </span>
           ) : null}
         </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setTimelineZoom(timelineZoom - 12)}
-            className="p-1 rounded hover:bg-hover text-ink-secondary hover:text-ink-primary"
+            className="h-6 w-6 rounded-md hover:bg-hover flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
             title="Zoom Out"
           >
-            <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
-          <span className="font-mono tabular-nums w-10 text-center text-[10px]">
+          <span className="font-mono tabular-nums w-10 text-center text-[10px] text-ink-secondary">
             {Math.round((timelineZoom / 48) * 100)}%
           </span>
           <button
             type="button"
             onClick={() => setTimelineZoom(timelineZoom + 12)}
-            className="p-1 rounded hover:bg-hover text-ink-secondary hover:text-ink-primary"
+            className="h-6 w-6 rounded-md hover:bg-hover flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
             title="Zoom In"
           >
-            <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
         </div>
       </div>
 
-      {/* Track Labels + Multi-Track Grid */}
+      {/* Multi-Track Canvas */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <div
           style={{ width: LABEL_COL_WIDTH }}
           className="shrink-0 bg-panel border-r border-hairline flex flex-col"
         >
-          <div className="h-5 border-b border-hairline px-2.5 flex items-center text-[10px] font-medium uppercase tracking-wider text-ink-muted">
-            Tracks
+          <div className="h-6 border-b border-hairline px-3 flex items-center text-[10px] font-medium text-ink-muted">
+            Timeline
           </div>
           <div className="flex-1 flex flex-col">
             {tracks.map((tr) => (
               <div
                 key={tr.key}
-                className="flex-1 px-2.5 border-b border-hairline/60 last:border-b-0 flex items-center text-[10px] font-medium text-ink-secondary truncate"
+                className="flex-1 px-3 border-b border-hairline/60 last:border-b-0 flex items-center gap-2 text-[11px] font-medium text-ink-secondary truncate"
               >
-                {tr.label}
+                <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${tr.dot}`} />
+                <span>{tr.label}</span>
               </div>
             ))}
           </div>
@@ -171,16 +179,16 @@ export const BottomTimeline: React.FC = () => {
 
         <div ref={scrollAreaRef} className="flex-1 overflow-x-auto overflow-y-hidden relative bg-canvas">
           <div style={{ width: trackWidthPx }} className="h-full flex flex-col relative">
-            {/* Ruler */}
+            {/* Timecode Ruler */}
             <div
               onMouseDown={handleRulerMouseDown}
-              className="h-5 border-b border-hairline bg-panel/70 relative cursor-ew-resize"
+              className="h-6 border-b border-hairline bg-panel/60 relative cursor-ew-resize"
             >
               {rulerTicks.map((sec) => (
                 <div
                   key={sec}
                   style={{ left: sec * timelineZoom }}
-                  className="absolute top-0 bottom-0 border-l border-hairline pl-1 flex items-center text-[10px] font-mono tabular-nums text-ink-muted"
+                  className="absolute top-0 bottom-0 border-l border-hairline pl-1.5 flex items-center text-[10px] font-mono tabular-nums text-ink-muted"
                 >
                   {formatTimecode(sec * fps, fps).slice(0, 5)}
                 </div>
@@ -192,16 +200,16 @@ export const BottomTimeline: React.FC = () => {
                 <div
                   key={i}
                   style={{ left: (bf + hookFrames) * pxPerFrame }}
-                  className="pointer-events-none absolute top-0 bottom-0 border-l border-accent-blue/15"
+                  className="pointer-events-none absolute top-0 bottom-0 border-l border-accent-blue/10"
                 />
               ))}
 
-              {/* S1: Stickers */}
+              {/* Stickers */}
               <div
                 onClick={(e) => {
                   if (e.target === e.currentTarget) seekFromPointer(e.clientX);
                 }}
-                className="flex-1 border-b border-hairline/60 relative"
+                className="flex-1 border-b border-hairline/50 relative"
               >
                 {stickers.map((st) => {
                   const isSel = selectedItem?.kind === 'sticker' && selectedItem.id === st.id;
@@ -216,12 +224,12 @@ export const BottomTimeline: React.FC = () => {
                       }}
                       style={{
                         left: (st.startFrame + hookFrames) * pxPerFrame,
-                        width: Math.max(22, (st.endFrame - st.startFrame) * pxPerFrame),
+                        width: Math.max(24, (st.endFrame - st.startFrame) * pxPerFrame),
                       }}
-                      className={`absolute top-0.5 bottom-0.5 rounded px-1 text-left text-[10px] truncate border ${
+                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] truncate border transition-all ${
                         isSel
                           ? 'bg-accent-amber/35 border-accent-amber text-ink-primary'
-                          : 'bg-accent-amber/15 border-accent-amber/40 text-ink-primary hover:bg-accent-amber/25'
+                          : 'bg-accent-amber/15 border-accent-amber/35 text-ink-primary hover:bg-accent-amber/25'
                       }`}
                     >
                       {st.content}
@@ -230,12 +238,12 @@ export const BottomTimeline: React.FC = () => {
                 })}
               </div>
 
-              {/* V2: B-Roll */}
+              {/* B-Roll */}
               <div
                 onClick={(e) => {
                   if (e.target === e.currentTarget) seekFromPointer(e.clientX);
                 }}
-                className="flex-1 border-b border-hairline/60 relative"
+                className="flex-1 border-b border-hairline/50 relative"
               >
                 {timeline.bRollOverlays.map((ov) => {
                   const isSel = selectedItem?.kind === 'broll' && selectedItem.id === ov.id;
@@ -250,12 +258,12 @@ export const BottomTimeline: React.FC = () => {
                       }}
                       style={{
                         left: (ov.timelineStartFrame + hookFrames) * pxPerFrame,
-                        width: Math.max(20, ov.durationInFrames * pxPerFrame),
+                        width: Math.max(22, ov.durationInFrames * pxPerFrame),
                       }}
-                      className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] truncate border ${
+                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] font-medium truncate border transition-all ${
                         isSel
                           ? 'bg-accent-green/35 border-accent-green text-ink-primary'
-                          : 'bg-accent-green/15 border-accent-green/45 text-ink-primary hover:bg-accent-green/25'
+                          : 'bg-accent-green/15 border-accent-green/40 text-ink-primary hover:bg-accent-green/25'
                       }`}
                     >
                       {ov.layout === 'split-top' ? 'Split' : 'B-Roll'} · {ov.transitionIn?.type ?? 'cut'}
@@ -264,17 +272,17 @@ export const BottomTimeline: React.FC = () => {
                 })}
               </div>
 
-              {/* V1: A-Roll (Clickable for Per-Clip Transition!) */}
+              {/* A-Roll */}
               <div
                 onClick={(e) => {
                   if (e.target === e.currentTarget) seekFromPointer(e.clientX);
                 }}
-                className="flex-1 border-b border-hairline/60 relative"
+                className="flex-1 border-b border-hairline/50 relative"
               >
                 {timeline.hookIntro && timeline.hookIntro.enabled && hookFrames > 0 ? (
                   <div
-                    style={{ left: 0, width: Math.max(20, hookFrames * pxPerFrame) }}
-                    className="absolute top-0.5 bottom-0.5 rounded px-1.5 flex items-center text-[10px] font-medium bg-accent-amber/20 border border-accent-amber/50 text-accent-amber truncate"
+                    style={{ left: 0, width: Math.max(24, hookFrames * pxPerFrame) }}
+                    className="absolute top-0.5 bottom-0.5 rounded-md px-1.5 flex items-center text-[10px] font-semibold bg-accent-amber/20 border border-accent-amber/45 text-accent-amber truncate"
                   >
                     HOOK
                   </div>
@@ -293,13 +301,13 @@ export const BottomTimeline: React.FC = () => {
                       }}
                       style={{
                         left: (clip.timelineStartFrame + hookFrames) * pxPerFrame,
-                        width: Math.max(14, clip.durationInFrames * pxPerFrame - 1),
+                        width: Math.max(16, clip.durationInFrames * pxPerFrame - 1),
                       }}
                       title="คลิกเพื่อเปลี่ยน Transition ของซีนนี้"
-                      className={`absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] truncate border ${
+                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] font-medium truncate border transition-all ${
                         isSel
-                          ? 'bg-accent-blue/35 border-accent-blue text-ink-primary'
-                          : 'bg-accent-blue/15 border-accent-blue/40 text-ink-primary hover:bg-accent-blue/25'
+                          ? 'bg-accent-blue/40 border-accent-blue text-ink-primary'
+                          : 'bg-accent-blue/18 border-accent-blue/40 text-ink-primary hover:bg-accent-blue/28'
                       }`}
                     >
                       A{idx + 1}
@@ -314,21 +322,21 @@ export const BottomTimeline: React.FC = () => {
                   <div
                     style={{
                       left: (timeline.meta.durationInFrames + hookFrames) * pxPerFrame,
-                      width: Math.max(26, outroFrames * pxPerFrame),
+                      width: Math.max(28, outroFrames * pxPerFrame),
                     }}
-                    className="absolute top-0.5 bottom-0.5 rounded px-1.5 flex items-center text-[10px] font-semibold bg-white/90 border border-white text-black truncate"
+                    className="absolute top-0.5 bottom-0.5 rounded-md px-1.5 flex items-center text-[10px] font-bold bg-white/90 text-black truncate"
                   >
                     CAMT
                   </div>
                 ) : null}
               </div>
 
-              {/* T1: Captions */}
+              {/* Captions */}
               <div
                 onClick={(e) => {
                   if (e.target === e.currentTarget) seekFromPointer(e.clientX);
                 }}
-                className="flex-1 border-b border-hairline/60 relative"
+                className="flex-1 border-b border-hairline/50 relative"
               >
                 {timeline.captions.map((cap) => (
                   <button
@@ -340,21 +348,21 @@ export const BottomTimeline: React.FC = () => {
                     }}
                     style={{
                       left: (cap.startFrame + hookFrames) * pxPerFrame,
-                      width: Math.max(16, (cap.endFrame - cap.startFrame) * pxPerFrame - 1),
+                      width: Math.max(18, (cap.endFrame - cap.startFrame) * pxPerFrame - 1),
                     }}
-                    className="absolute top-0.5 bottom-0.5 rounded px-1.5 text-left text-[10px] truncate bg-elevated border border-hairline text-ink-primary hover:border-accent-blue/60"
+                    className="absolute top-0.5 bottom-0.5 rounded-md px-1.5 text-left text-[10px] truncate bg-elevated border border-hairline text-ink-primary hover:border-accent-blue/60"
                   >
                     {cap.text}
                   </button>
                 ))}
               </div>
 
-              {/* A1: SFX */}
+              {/* SFX */}
               <div
                 onClick={(e) => {
                   if (e.target === e.currentTarget) seekFromPointer(e.clientX);
                 }}
-                className="flex-1 border-b border-hairline/60 relative"
+                className="flex-1 border-b border-hairline/50 relative"
               >
                 {timeline.sfxEvents.map((sfx) => {
                   const isSel = selectedItem?.kind === 'sfx' && selectedItem.id === sfx.id;
@@ -371,10 +379,10 @@ export const BottomTimeline: React.FC = () => {
                         left: (sfx.startFrame + hookFrames) * pxPerFrame,
                         width: Math.max(22, 16 * pxPerFrame),
                       }}
-                      className={`absolute top-0.5 bottom-0.5 rounded px-1 text-[9px] font-medium truncate border ${
+                      className={`absolute top-0.5 bottom-0.5 rounded-md px-1 text-[9px] font-semibold truncate border ${
                         isSel
                           ? 'bg-accent-amber/40 border-accent-amber text-ink-primary'
-                          : 'bg-accent-amber/15 border-accent-amber/45 text-accent-amber hover:bg-accent-amber/25'
+                          : 'bg-accent-amber/15 border-accent-amber/40 text-accent-amber hover:bg-accent-amber/25'
                       }`}
                     >
                       SFX
@@ -383,7 +391,7 @@ export const BottomTimeline: React.FC = () => {
                 })}
               </div>
 
-              {/* A2: BGM */}
+              {/* BGM */}
               <div
                 onClick={(e) => {
                   if (e.target === e.currentTarget) seekFromPointer(e.clientX);
@@ -392,20 +400,20 @@ export const BottomTimeline: React.FC = () => {
               >
                 {timeline.bgmTrack ? (
                   <div
-                    style={{ left: 0, width: Math.max(60, totalFrames * pxPerFrame) }}
-                    className="absolute top-0.5 bottom-0.5 rounded px-2 flex items-center text-[10px] text-ink-secondary bg-elevated/80 border border-hairline truncate"
+                    style={{ left: 0, width: Math.max(80, totalFrames * pxPerFrame) }}
+                    className="absolute top-0.5 bottom-0.5 rounded-md px-2.5 flex items-center text-[10px] font-medium text-ink-secondary bg-elevated/80 border border-hairline truncate"
                   >
-                    BGM · {timeline.bgmTrack.bpm ?? 118} BPM · Auto-Ducking ON
+                    BGM · {timeline.bgmTrack.bpm ?? 118} BPM · Auto-Ducking
                   </div>
                 ) : null}
               </div>
 
-              {/* Playhead */}
+              {/* Apple Blue Playhead Needle */}
               <div
                 style={{ left: playheadLeft }}
                 className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] bg-accent-blue z-10"
               >
-                <div className="w-2.5 h-2.5 -ml-[4px] -mt-1.5 rounded-sm bg-accent-blue" />
+                <div className="w-2.5 h-2.5 -ml-[4px] -mt-1.5 rounded-full bg-accent-blue shadow-[0_0_8px_rgba(10,132,255,0.65)]" />
               </div>
             </div>
           </div>

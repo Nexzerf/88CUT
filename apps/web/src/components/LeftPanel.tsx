@@ -6,7 +6,7 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
-  Music,
+  Cpu,
   Pause,
   Play,
   Plus,
@@ -51,10 +51,10 @@ const MediaClipCard: React.FC<{
   };
 
   return (
-    <div className="group rounded-lg bg-elevated border border-hairline overflow-hidden">
+    <div className="group apple-card overflow-hidden transition-colors hover:border-white/15">
       <div
         onMouseMove={handleMouseMove}
-        className="relative h-24 bg-black/80 cursor-ew-resize overflow-hidden"
+        className="relative h-[92px] bg-black cursor-ew-resize overflow-hidden"
       >
         {src ? (
           <video
@@ -63,35 +63,37 @@ const MediaClipCard: React.FC<{
             muted
             preload="metadata"
             playsInline
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-[10px] text-ink-muted">
-            Re-add file
+          <div className="w-full h-full flex items-center justify-center text-[11px] text-ink-muted">
+            Re-add video
           </div>
         )}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/70 to-transparent" />
         <button
           type="button"
           onClick={() => onToggleRole(clip.id)}
-          title="คลิกเพื่อสลับ A-Roll (คลิปพูดหลัก) / B-Roll (ภาพประกอบ)"
-          className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide border transition-colors ${
+          title="คลิกสลับ A-Roll (คลิปพูดหลัก) / B-Roll (ภาพประกอบ)"
+          className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wide backdrop-blur-md border transition-all ${
             clip.role === 'a-roll'
-              ? 'bg-accent-blue text-white border-accent-blue'
-              : 'bg-accent-green text-black border-accent-green'
+              ? 'bg-accent-blue/85 text-white border-white/20'
+              : 'bg-accent-green/85 text-black border-white/25'
           }`}
         >
-          {clip.role === 'a-roll' ? 'A-Roll · หลัก' : 'B-Roll · ซ้อน'}
+          {clip.role === 'a-roll' ? 'A-Roll' : 'B-Roll'}
         </button>
-        <span className="absolute bottom-1 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-white tabular-nums">
+        <span className="absolute bottom-1.5 right-2 px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-[10px] font-mono text-white/95 tabular-nums">
           {clip.durationSec.toFixed(1)}s
         </span>
       </div>
-      <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+
+      <div className="px-2.5 py-2 flex items-center justify-between gap-1.5">
         <div className="min-w-0">
-          <div className="text-[11px] text-ink-primary truncate" title={clip.name}>
+          <div className="text-[12px] font-medium text-ink-primary truncate" title={clip.name}>
             {index + 1}. {clip.name}
           </div>
-          <div className="text-[10px] text-ink-muted tabular-nums">
+          <div className="text-[10px] text-ink-muted tabular-nums mt-0.5">
             {clip.width}×{clip.height} · {(clip.sizeBytes / (1024 * 1024)).toFixed(1)} MB
           </div>
         </div>
@@ -100,27 +102,27 @@ const MediaClipCard: React.FC<{
             type="button"
             disabled={index === 0}
             onClick={() => onMove(clip.id, -1)}
-            className="p-1 rounded hover:bg-hover text-ink-muted hover:text-ink-primary disabled:opacity-25"
+            className="h-6 w-6 rounded-md hover:bg-hover flex items-center justify-center text-ink-muted hover:text-ink-primary disabled:opacity-25 transition-colors"
             title="Move Up"
           >
-            <ArrowUp className="w-3 h-3" strokeWidth={1.5} />
+            <ArrowUp className="w-3 h-3" strokeWidth={1.6} />
           </button>
           <button
             type="button"
             disabled={index === total - 1}
             onClick={() => onMove(clip.id, 1)}
-            className="p-1 rounded hover:bg-hover text-ink-muted hover:text-ink-primary disabled:opacity-25"
+            className="h-6 w-6 rounded-md hover:bg-hover flex items-center justify-center text-ink-muted hover:text-ink-primary disabled:opacity-25 transition-colors"
             title="Move Down"
           >
-            <ArrowDown className="w-3 h-3" strokeWidth={1.5} />
+            <ArrowDown className="w-3 h-3" strokeWidth={1.6} />
           </button>
           <button
             type="button"
             onClick={() => onDelete(clip.id)}
-            className="p-1 rounded hover:bg-hover text-ink-muted hover:text-accent-red"
+            className="h-6 w-6 rounded-md hover:bg-accent-red/15 flex items-center justify-center text-ink-muted hover:text-accent-red transition-colors"
             title="Remove clip"
           >
-            <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+            <Trash2 className="w-3 h-3" strokeWidth={1.6} />
           </button>
         </div>
       </div>
@@ -146,6 +148,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
 
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [showScriptBox, setShowScriptBox] = useState(false);
   const [vaultFilter, setVaultFilter] = useState<'all' | AssetType>('all');
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
@@ -154,23 +157,19 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
 
   if (leftCollapsed) {
     return (
-      <aside className="w-9 shrink-0 bg-panel border-r border-hairline flex flex-col items-center py-2">
+      <aside className="w-10 shrink-0 bg-panel border-r border-hairline flex flex-col items-center py-3">
         <button
           type="button"
           onClick={() => setLeftCollapsed(false)}
           title="Expand Media Panel"
-          className="p-1.5 rounded hover:bg-hover text-ink-secondary hover:text-ink-primary"
+          className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-ink-secondary hover:text-ink-primary transition-colors"
         >
-          <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
+          <ChevronRight className="w-4 h-4" strokeWidth={1.6} />
         </button>
       </aside>
     );
   }
 
-  /**
-   * Multi-clip local browser ingestion (IndexedDB + ObjectURL).
-   * Never auto-starts editing before the user finishes adding all A-Roll + B-Roll clips!
-   */
   async function handleMediaUpload(files: FileList | null) {
     if (!files || files.length === 0 || !activeProject) return;
     setUploadingMedia(true);
@@ -191,7 +190,6 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
         const url = await saveMediaBlob(clipId, file);
         const probe = await probeBrowserVideo(file, url);
 
-        // Smart default: first clip in project = A-Roll, additional clips = B-Roll (user can toggle anytime!)
         const role: ProjectMediaItem['role'] =
           !hasExistingARoll && added.length === 0 ? 'a-roll' : 'b-roll';
 
@@ -224,7 +222,6 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
       setUploadError(err instanceof Error ? err.message : 'เพิ่มคลิปไม่สำเร็จ');
     } finally {
       setUploadingMedia(false);
-      // CRITICAL: always reset file input so user can add more clips repeatedly!
       if (mediaInputRef.current) mediaInputRef.current.value = '';
     }
   }
@@ -360,24 +357,24 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
     vaultFilter === 'all' ? assets : assets.filter((a) => a.type === vaultFilter);
 
   return (
-    <aside className="w-[278px] shrink-0 bg-panel border-r border-hairline flex flex-col min-h-0 select-none">
-      {/* Segmented Control + Collapse */}
-      <div className="h-10 px-2 border-b border-hairline flex items-center justify-between gap-1.5">
-        <div className="flex-1 grid grid-cols-3 rounded-md bg-elevated border border-hairline p-0.5">
+    <aside className="w-[292px] shrink-0 bg-panel border-r border-hairline flex flex-col min-h-0 select-none">
+      {/* Header Segmented Control */}
+      <div className="h-12 px-3 border-b border-hairline flex items-center justify-between gap-2">
+        <div className="flex-1 apple-segmented grid grid-cols-3">
           {(
             [
               ['media', 'Media'],
               ['styles', 'Styles'],
-              ['vault', 'SFX/BGM'],
+              ['vault', 'Audio'],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setLeftTab(key)}
-              className={`py-0.5 text-[11px] font-medium rounded transition-colors ${
+              className={`py-1 text-[11px] font-medium rounded-[7px] transition-all ${
                 leftTab === key
-                  ? 'bg-hover text-ink-primary'
+                  ? 'apple-segmented-active'
                   : 'text-ink-secondary hover:text-ink-primary'
               }`}
             >
@@ -389,14 +386,14 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
           type="button"
           onClick={() => setLeftCollapsed(true)}
           title="Collapse Panel"
-          className="p-1 rounded hover:bg-hover text-ink-muted hover:text-ink-primary"
+          className="h-7 w-7 rounded-lg hover:bg-hover flex items-center justify-center text-ink-muted hover:text-ink-primary transition-colors"
         >
-          <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+          <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
         </button>
       </div>
 
-      {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
         {/* MEDIA TAB */}
         {leftTab === 'media' ? (
           <>
@@ -406,18 +403,20 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                 e.preventDefault();
                 void handleMediaUpload(e.dataTransfer.files);
               }}
-              className="block rounded-lg border border-dashed border-hairline bg-elevated/60 hover:bg-elevated px-3 py-3.5 text-center cursor-pointer transition-colors"
+              className="block rounded-xl border border-dashed border-hairline bg-elevated/50 hover:bg-elevated px-3.5 py-4 text-center cursor-pointer transition-all"
             >
-              <Upload className="w-4 h-4 mx-auto text-ink-secondary mb-1" strokeWidth={1.5} />
-              <div className="text-[12px] font-medium text-ink-primary">
-                {uploadingMedia
-                  ? 'กำลังเพิ่มคลิป...'
-                  : mediaList.length > 0
-                    ? '+ เพิ่มคลิป A-Roll / B-Roll อีก'
-                    : 'ลากหรือเลือกหลายคลิปได้เลย'}
+              <div className="h-8 w-8 mx-auto mb-2 rounded-full bg-hover/80 flex items-center justify-center text-ink-secondary">
+                <Upload className="w-4 h-4" strokeWidth={1.6} />
               </div>
-              <div className="text-[10px] text-ink-muted mt-0.5">
-                ใส่ได้ไม่จำกัดไฟล์ · MP4, MOV, WebM (ไม่ตัดเองจนกว่าจะกด)
+              <div className="text-[12px] font-semibold text-ink-primary">
+                {uploadingMedia
+                  ? 'กำลังนำเข้าคลิป...'
+                  : mediaList.length > 0
+                    ? 'เพิ่มคลิป A-Roll / B-Roll'
+                    : 'วางไฟล์วิดีโอทั้งหมดที่นี่'}
+              </div>
+              <div className="text-[11px] text-ink-muted mt-0.5">
+                ใส่ได้หลายไฟล์ · MP4, MOV, WebM
               </div>
               <input
                 ref={mediaInputRef}
@@ -430,53 +429,62 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
             </label>
 
             {uploadError ? (
-              <div className="px-2.5 py-1.5 rounded-md bg-accent-red/10 border border-accent-red/30 text-[11px] text-accent-red">
+              <div className="px-3 py-2 rounded-xl bg-accent-red/12 border border-accent-red/30 text-[11px] text-accent-red">
                 {uploadError}
               </div>
             ) : null}
 
             {mediaList.length > 0 ? (
-              <>
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-[11px] text-ink-secondary px-0.5 tabular-nums">
                   <span>
-                    ทั้งหมด <strong className="text-ink-primary">{mediaList.length}</strong> คลิป
+                    {mediaList.length} คลิป ({aRollCount} A-Roll · {bRollCount} B-Roll)
                   </span>
-                  <span>
-                    A-Roll: {aRollCount} · B-Roll: {bRollCount}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowScriptBox((v) => !v)}
+                    className="text-accent-blue hover:underline font-medium"
+                  >
+                    {showScriptBox ? 'ซ่อนสคริปต์' : '+ สคริปต์เอง'}
+                  </button>
                 </div>
 
-                {/* Optional Script Box for Instant Accurate Thai Subtitles */}
-                <div className="rounded-lg bg-elevated border border-hairline p-2 space-y-1">
-                  <div className="text-[10px] font-medium text-ink-secondary">
-                    สคริปต์ซับไทย (ไม่บังคับ · 1 บรรทัด = 1 ซับ)
+                {showScriptBox ? (
+                  <div className="apple-card p-2.5 space-y-1.5">
+                    <div className="text-[10px] font-medium text-ink-secondary">
+                      สคริปต์ซับไทย (1 บรรทัด = 1 ซับ · เว้นว่างเพื่อใช้ AI OpenThai2.1 ฟังเสียงอัตโนมัติ)
+                    </div>
+                    <textarea
+                      value={scriptDraft}
+                      onChange={(e) => setScriptDraft(e.target.value)}
+                      rows={3}
+                      placeholder="พิมพ์หรือวางบทพูดที่นี่..."
+                      className="w-full rounded-lg bg-panel border border-hairline px-2.5 py-1.5 text-[11px] text-ink-primary placeholder:text-ink-muted outline-none focus:border-accent-blue resize-none"
+                    />
                   </div>
-                  <textarea
-                    value={scriptDraft}
-                    onChange={(e) => setScriptDraft(e.target.value)}
-                    rows={2}
-                    placeholder="วางบทพูดไทยที่นี่ หรือใส่ Gemini Key ใน Settings เพื่อถอดเสียงอัตโนมัติ..."
-                    className="w-full rounded bg-panel border border-hairline px-2 py-1 text-[11px] text-ink-primary placeholder:text-ink-muted outline-none focus:border-accent-blue resize-none"
-                  />
-                </div>
+                ) : null}
 
                 <button
                   type="button"
                   onClick={onRunAutoEdit}
                   disabled={autoEditStatus.running}
-                  className="w-full h-9 rounded-md bg-accent-blue hover:bg-accent-blue/90 text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
+                  className="w-full py-2.5 px-3 rounded-xl apple-btn-primary disabled:opacity-45 flex flex-col items-center justify-center gap-0.5"
                 >
-                  <Scissors className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span className="tabular-nums">
+                  <span className="text-[12px] font-semibold flex items-center gap-1.5 tabular-nums">
+                    <Scissors className="w-3.5 h-3.5" strokeWidth={1.8} />
                     {autoEditStatus.running
                       ? `${autoEditStatus.stage} · ${autoEditStatus.progress}%`
-                      : 'Auto-Edit พร้อมส่ง (SFX + BGM)'}
+                      : 'Auto-Edit พร้อมส่ง'}
+                  </span>
+                  <span className="text-[10px] text-white/80 flex items-center gap-1">
+                    <Cpu className="w-2.5 h-2.5" strokeWidth={1.8} />
+                    OpenThai2.1 #1 VISAI · SFX · BGM · Stickers
                   </span>
                 </button>
-              </>
+              </div>
             ) : null}
 
-            <div className="space-y-2">
+            <div className="space-y-2.5 pt-0.5">
               {mediaList.map((clip, idx) => (
                 <MediaClipCard
                   key={clip.id}
@@ -489,10 +497,9 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                 />
               ))}
               {mediaList.length === 0 && (
-                <div className="text-center py-5 text-[11px] text-ink-muted leading-relaxed">
-                  เลือกคลิปพูดหลัก (A-Roll) + คลิปภาพประกอบ (B-Roll)
-                  <br />
-                  ให้ครบก่อน แล้วค่อยกด <strong className="text-ink-secondary">Auto-Edit พร้อมส่ง</strong>
+                <div className="text-center py-6 px-2 text-[11px] text-ink-muted leading-relaxed">
+                  เลือกคลิปพูดหลัก (A-Roll) และภาพประกอบ (B-Roll) ให้ครบก่อน แล้วกด{' '}
+                  <span className="text-ink-secondary font-medium">Auto-Edit พร้อมส่ง</span>
                 </div>
               )}
             </div>
@@ -501,9 +508,9 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
 
         {/* STYLES TAB */}
         {leftTab === 'styles' ? (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="text-[11px] text-ink-secondary px-0.5">
-              สไตล์สำเร็จรูปพร้อมฟอนต์ CMU &amp; LINE Seed Sans TH
+              พรีเซ็ตพร้อมฟอนต์ CMU &amp; LINE Seed Sans TH
             </div>
             {styles.map((st) => {
               const isSelected = activeProject?.styleId === st.id;
@@ -537,10 +544,10 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                       updatedAt: new Date().toISOString(),
                     });
                   }}
-                  className={`w-full text-left rounded-lg p-2.5 border transition-colors ${
+                  className={`w-full text-left rounded-xl p-3 border transition-all ${
                     isSelected
-                      ? 'bg-accent-blue/10 border-accent-blue/50'
-                      : 'bg-elevated border-hairline hover:bg-hover'
+                      ? 'bg-accent-blue/12 border-accent-blue/60 shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12)]'
+                      : 'apple-card hover:bg-hover/80'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -551,18 +558,18 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                       {st.aspectRatio}
                     </span>
                   </div>
-                  <p className="text-[11px] text-ink-secondary mt-1 line-clamp-2">
+                  <p className="text-[11px] text-ink-secondary mt-1 line-clamp-2 leading-relaxed">
                     {st.description}
                   </p>
-                  <div className="mt-2 flex flex-wrap gap-1 text-[10px] text-ink-muted">
-                    <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline">
+                  <div className="mt-2.5 flex flex-wrap gap-1 text-[10px] text-ink-secondary">
+                    <span className="px-2 py-0.5 rounded-full bg-panel border border-hairline">
                       {st.captionStyle.preset}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline">
+                    <span className="px-2 py-0.5 rounded-full bg-panel border border-hairline">
                       {st.captionStyle.fontFamily}
                     </span>
                     {st.outroEnabled ? (
-                      <span className="px-1.5 py-0.5 rounded bg-panel border border-hairline text-accent-amber">
+                      <span className="px-2 py-0.5 rounded-full bg-accent-amber/15 text-accent-amber">
                         CAMT Outro
                       </span>
                     ) : null}
@@ -573,18 +580,18 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
           </div>
         ) : null}
 
-        {/* VAULT TAB (Built-in SFX + BGM + Custom Uploads) */}
+        {/* AUDIO & FONTS VAULT TAB */}
         {leftTab === 'vault' ? (
           <>
-            <div className="grid grid-cols-4 gap-1 rounded-md bg-elevated border border-hairline p-0.5">
+            <div className="apple-segmented grid grid-cols-4">
               {(['all', 'sfx', 'bgm', 'font'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setVaultFilter(f)}
-                  className={`py-0.5 text-[10px] font-medium uppercase rounded ${
+                  className={`py-1 text-[10px] font-medium uppercase rounded-[7px] transition-all ${
                     vaultFilter === f
-                      ? 'bg-hover text-ink-primary'
+                      ? 'apple-segmented-active'
                       : 'text-ink-secondary hover:text-ink-primary'
                   }`}
                 >
@@ -596,16 +603,16 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  ['sfx', 'Add SFX', 'audio/*'],
-                  ['bgm', 'Add BGM', 'audio/*'],
-                  ['font', 'Add Font', '.ttf,.otf,.woff2'],
+                  ['sfx', 'SFX', 'audio/*'],
+                  ['bgm', 'BGM', 'audio/*'],
+                  ['font', 'Font', '.ttf,.otf,.woff2'],
                 ] as const
               ).map(([type, label, accept]) => (
                 <label
                   key={type}
-                  className="h-7 rounded-md bg-elevated hover:bg-hover border border-hairline text-[10px] font-medium text-ink-secondary hover:text-ink-primary flex items-center justify-center gap-1 cursor-pointer"
+                  className="h-7 rounded-lg apple-btn-secondary text-[11px] font-medium text-ink-secondary hover:text-ink-primary flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" strokeWidth={1.5} />
+                  <Plus className="w-3 h-3" strokeWidth={1.6} />
                   <span>{uploadingAsset ? '...' : label}</span>
                   <input
                     type="file"
@@ -628,33 +635,35 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                 return (
                   <div
                     key={asset.id}
-                    className="rounded-md bg-elevated border border-hairline px-2 py-1.5 flex items-center justify-between gap-2"
+                    className="apple-card px-2.5 py-2 flex items-center justify-between gap-2"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {isAudio ? (
                         <button
                           type="button"
                           onClick={() => toggleAudioPreview(asset)}
-                          className="h-6 w-6 rounded bg-panel border border-hairline flex items-center justify-center text-ink-primary hover:bg-hover shrink-0"
+                          className="h-7 w-7 rounded-full bg-panel border border-hairline flex items-center justify-center text-ink-primary hover:bg-hover shrink-0 transition-colors"
                           title="Preview sound"
                         >
                           {isPlayingThis ? (
-                            <Pause className="w-3 h-3" strokeWidth={1.5} />
+                            <Pause className="w-3 h-3" strokeWidth={1.7} />
                           ) : (
-                            <Play className="w-3 h-3" strokeWidth={1.5} />
+                            <Play className="w-3 h-3 ml-0.5" strokeWidth={1.7} />
                           )}
                         </button>
                       ) : (
-                        <div className="h-6 w-6 rounded bg-panel border border-hairline flex items-center justify-center text-ink-secondary shrink-0">
+                        <div className="h-7 w-7 rounded-full bg-panel border border-hairline flex items-center justify-center text-ink-secondary shrink-0">
                           {asset.type === 'font' ? (
-                            <Type className="w-3 h-3" strokeWidth={1.5} />
+                            <Type className="w-3 h-3" strokeWidth={1.6} />
                           ) : (
-                            <Volume2 className="w-3 h-3" strokeWidth={1.5} />
+                            <Volume2 className="w-3 h-3" strokeWidth={1.6} />
                           )}
                         </div>
                       )}
                       <div className="min-w-0">
-                        <div className="text-[11px] text-ink-primary truncate">{asset.name}</div>
+                        <div className="text-[11px] font-medium text-ink-primary truncate">
+                          {asset.name}
+                        </div>
                         <div className="text-[10px] text-ink-muted flex items-center gap-1.5 tabular-nums">
                           <span className="uppercase">{asset.type}</span>
                           {asset.bpm ? (
@@ -668,8 +677,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                       <button
                         type="button"
                         onClick={() => applyVaultAssetToTimeline(asset)}
-                        className="px-1.5 py-0.5 rounded bg-panel border border-hairline text-[10px] text-ink-primary hover:bg-hover"
-                        title="ใส่ลงไทม์ไลน์"
+                        className="px-2 py-1 rounded-md apple-btn-secondary text-[10px] font-medium"
                       >
                         {asset.type === 'sfx' ? '+ ใส่' : 'ใช้'}
                       </button>
@@ -677,10 +685,10 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
                         <button
                           type="button"
                           onClick={() => void handleDeleteAsset(asset.id)}
-                          className="p-1 rounded hover:bg-hover text-ink-muted hover:text-accent-red"
+                          className="p-1 rounded-md hover:bg-accent-red/15 text-ink-muted hover:text-accent-red"
                           title="Delete"
                         >
-                          <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                          <Trash2 className="w-3 h-3" strokeWidth={1.6} />
                         </button>
                       ) : null}
                     </div>

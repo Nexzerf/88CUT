@@ -371,6 +371,8 @@ export const BatchJobRecordSchema = z.object({
 export type BatchJobRecord = z.infer<typeof BatchJobRecordSchema>;
 
 export const AsrEngineSchema = z.enum([
+  'openthaigpt-2.1',
+  'whisper-th-fast',
   'thonburian-whisper',
   'faster-whisper',
   'sherpa-onnx-zipformer',
@@ -381,8 +383,8 @@ export const AiProviderModeSchema = z.enum(['offline', 'hybrid-free']);
 export type AiProviderMode = z.infer<typeof AiProviderModeSchema>;
 
 export const AppSettingsSchema = z.object({
-  asrEngine: AsrEngineSchema.default('thonburian-whisper'),
-  aiProviderMode: AiProviderModeSchema.default('hybrid-free'),
+  asrEngine: AsrEngineSchema.default('openthaigpt-2.1'),
+  aiProviderMode: AiProviderModeSchema.default('offline'),
   geminiApiKey: z.string().default(''),
   geminiModel: z.string().default('gemini-2.5-flash'),
   ollamaBaseUrl: z.string().default('http://127.0.0.1:11434'),

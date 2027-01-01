@@ -33,7 +33,7 @@ const config: Config = {
           'BlinkMacSystemFont',
           '"SF Pro Display"',
           '"SF Pro Text"',
-          'var(--font-ibm-plex-sans-thai)',
+          '"LINE Seed Sans TH"',
           '"IBM Plex Sans Thai"',
           'sans-serif',
         ],
