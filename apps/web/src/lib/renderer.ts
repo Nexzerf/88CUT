@@ -218,6 +218,10 @@ export async function renderProjectToMp4(params: {
     // Rewrite media URLs to absolute local URLs for Remotion renderer
     const renderTimeline: TimelineJSON = {
       ...timeline,
+      meta: {
+        ...timeline.meta,
+        fontBaseUrl: baseUrl,
+      },
       hookIntro: timeline.hookIntro
         ? {
             ...timeline.hookIntro,

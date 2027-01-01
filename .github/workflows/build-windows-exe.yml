@@ -89,7 +89,7 @@ jobs:
       - name: Upload Windows .exe Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: 88CUT-Windows-x64-exe-v1.0.1
+          name: 88CUT-Windows-x64-exe-v1.0.2
           path: |
             apps/desktop/dist/88CUT-Setup-*.exe
             apps/desktop/dist/88CUT-Portable-*.exe
@@ -100,28 +100,31 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "v1.0.1"
+          $tag = "v1.0.2"
           $setup = (Get-ChildItem apps/desktop/dist/88CUT-Setup-*.exe | Select-Object -First 1).FullName
           $portable = (Get-ChildItem apps/desktop/dist/88CUT-Portable-*.exe | Select-Object -First 1).FullName
           $notes = @"
-          ## 88CUT v1.0.1 — Windows Desktop App (x64)
+          ## 88CUT v1.0.2 — Windows Desktop App (x64)
 
-          - **88CUT-Setup-1.0.1.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
-          - **88CUT-Portable-1.0.1.exe**: Zero-install portable executable (double-click to run)
+          - **88CUT-Setup-1.0.2.exe**: Standard Windows installer (Desktop & Start Menu shortcuts)
+          - **88CUT-Portable-1.0.2.exe**: Zero-install portable executable (double-click to run)
 
-          ### What's New in v1.0.1
-          - **1-Click Offline AI Pack Installer in Settings**: Install Thonburian Whisper, Faster-Whisper, MediaPipe Face-Track & Multilingual CLIP directly inside 88CUT (CPU or NVIDIA CUDA GPU) with bundled `uv.exe` — zero manual Python setup required!
-          - **Live AI Worker Hot-Swap**: Automatically activates full Offline AI models right after installation with zero app restart.
-          - **First-Render Chromium Progress**: Displays clear real-time progress during first-time Remotion render engine setup.
-          - **VAD Fallback Fix**: Preserves all silence-split speech segments when running before Whisper installation.
+          ### What's Included in v1.0.2
+          - **Bundled Official Fonts (100% Offline in Preview & MP4 Export):**
+            - **CMU Font (2025)** — Chiang Mai University official typeface (`Light`, `Regular`, `Bold`, `Italic`)
+            - **LINE Seed Sans TH** — Thai loopless typeface (`Regular`, `Bold`, `ExtraBold`, `Black`, SIL OFL 1.1)
+          - **Built-in `CAMT CMU` Style Preset (`inbox/camt-cmu/`)**: Pairs **CMU Font** (Hook & Pop-Text headlines) with **LINE Seed Sans TH** (Thai subtitles), tight TikTok pacing, punch-in zooms, and whip-pan B-roll transitions — with dual font pickers in the Director Inspector.
+          - **1-Click Offline AI Pack Installer in Settings** (`uv.exe` bundled, CPU or NVIDIA CUDA GPU) + Live AI Worker Hot-Swap.
+          - **First-Render Chromium Progress** + **VAD Fallback Retake Fix**.
 
-          ### Local Data & Watch Folder
-          `%USERPROFILE%\Documents\88CUT\inbox\88cut-viral-clean\`
+          ### Watch Folders
+          - `%USERPROFILE%\Documents\88CUT\inbox\camt-cmu\`
+          - `%USERPROFILE%\Documents\88CUT\inbox\88cut-viral-clean\`
           "@
 
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup $portable --clobber
           } else {
-            gh release create $tag $setup $portable --title "88CUT v1.0.1 (Windows .exe + 1-Click Offline AI)" --notes $notes
+            gh release create $tag $setup $portable --title "88CUT v1.0.2 (Windows .exe + CMU & LINE Seed Fonts)" --notes $notes
           }

@@ -634,7 +634,8 @@ export const RightInspector: React.FC = () => {
                             ...tl.meta,
                             captionStyle: {
                               preset,
-                              fontFamily: tl.meta.captionStyle?.fontFamily ?? 'IBM Plex Sans Thai',
+                              fontFamily: tl.meta.captionStyle?.fontFamily ?? 'LINE Seed Sans TH',
+                              headlineFontFamily: tl.meta.captionStyle?.headlineFontFamily ?? 'CMU',
                               fontSize: tl.meta.captionStyle?.fontSize ?? 56,
                               primaryColor: tl.meta.captionStyle?.primaryColor ?? '#FFFFFF',
                               highlightColor: tl.meta.captionStyle?.highlightColor ?? '#FFD60A',
@@ -659,9 +660,9 @@ export const RightInspector: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">Font Family</label>
+                <label className="text-[11px] text-ink-secondary">Subtitle Font</label>
                 <select
-                  value={timeline.meta.captionStyle?.fontFamily ?? 'IBM Plex Sans Thai'}
+                  value={timeline.meta.captionStyle?.fontFamily ?? 'LINE Seed Sans TH'}
                   onChange={(e) =>
                     mutateTimeline((tl) => ({
                       ...tl,
@@ -670,6 +671,7 @@ export const RightInspector: React.FC = () => {
                         captionStyle: {
                           preset: tl.meta.captionStyle?.preset ?? 'pop-highlight',
                           fontFamily: e.target.value,
+                          headlineFontFamily: tl.meta.captionStyle?.headlineFontFamily ?? 'CMU',
                           fontSize: tl.meta.captionStyle?.fontSize ?? 56,
                           primaryColor: tl.meta.captionStyle?.primaryColor ?? '#FFFFFF',
                           highlightColor: tl.meta.captionStyle?.highlightColor ?? '#FFD60A',
@@ -682,8 +684,56 @@ export const RightInspector: React.FC = () => {
                   }
                   className="w-full h-7 px-2 rounded bg-panel border border-hairline text-[12px] text-ink-primary outline-none"
                 >
+                  <option value="LINE Seed Sans TH" className="bg-panel">
+                    LINE Seed Sans TH (Bundled)
+                  </option>
+                  <option value="CMU" className="bg-panel">
+                    CMU Font (Official Bundled)
+                  </option>
                   <option value="IBM Plex Sans Thai" className="bg-panel">
-                    IBM Plex Sans Thai (Default)
+                    IBM Plex Sans Thai
+                  </option>
+                  {fontAssets.map((f) => (
+                    <option key={f.id} value={f.name} className="bg-panel">
+                      {f.name} (Vault)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] text-ink-secondary">Headline / Pop-Text Font</label>
+                <select
+                  value={timeline.meta.captionStyle?.headlineFontFamily ?? 'CMU'}
+                  onChange={(e) =>
+                    mutateTimeline((tl) => ({
+                      ...tl,
+                      meta: {
+                        ...tl.meta,
+                        captionStyle: {
+                          preset: tl.meta.captionStyle?.preset ?? 'pop-highlight',
+                          fontFamily: tl.meta.captionStyle?.fontFamily ?? 'LINE Seed Sans TH',
+                          headlineFontFamily: e.target.value,
+                          fontSize: tl.meta.captionStyle?.fontSize ?? 56,
+                          primaryColor: tl.meta.captionStyle?.primaryColor ?? '#FFFFFF',
+                          highlightColor: tl.meta.captionStyle?.highlightColor ?? '#FFD60A',
+                          strokeColor: tl.meta.captionStyle?.strokeColor ?? '#0A0A0C',
+                          positionYPercent: tl.meta.captionStyle?.positionYPercent ?? 74,
+                          maxWordsPerLine: tl.meta.captionStyle?.maxWordsPerLine ?? 5,
+                        },
+                      },
+                    }))
+                  }
+                  className="w-full h-7 px-2 rounded bg-panel border border-hairline text-[12px] text-ink-primary outline-none"
+                >
+                  <option value="CMU" className="bg-panel">
+                    CMU Font (Official Bundled)
+                  </option>
+                  <option value="LINE Seed Sans TH" className="bg-panel">
+                    LINE Seed Sans TH (Bundled)
+                  </option>
+                  <option value="IBM Plex Sans Thai" className="bg-panel">
+                    IBM Plex Sans Thai
                   </option>
                   {fontAssets.map((f) => (
                     <option key={f.id} value={f.name} className="bg-panel">
@@ -712,7 +762,8 @@ export const RightInspector: React.FC = () => {
                         ...tl.meta,
                         captionStyle: {
                           preset: tl.meta.captionStyle?.preset ?? 'pop-highlight',
-                          fontFamily: tl.meta.captionStyle?.fontFamily ?? 'IBM Plex Sans Thai',
+                          fontFamily: tl.meta.captionStyle?.fontFamily ?? 'LINE Seed Sans TH',
+                          headlineFontFamily: tl.meta.captionStyle?.headlineFontFamily ?? 'CMU',
                           fontSize: tl.meta.captionStyle?.fontSize ?? 56,
                           primaryColor: tl.meta.captionStyle?.primaryColor ?? '#FFFFFF',
                           highlightColor: tl.meta.captionStyle?.highlightColor ?? '#FFD60A',

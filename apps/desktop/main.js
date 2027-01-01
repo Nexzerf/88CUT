@@ -372,6 +372,7 @@ function createMainWindow(studioUrl) {
 
 app.whenReady().then(async () => {
   const storageRoot = getStorageRoot();
+  fs.mkdirSync(path.join(storageRoot, 'inbox', 'camt-cmu'), { recursive: true });
   fs.mkdirSync(path.join(storageRoot, 'inbox', '88cut-viral-clean'), { recursive: true });
   fs.mkdirSync(path.join(storageRoot, 'renders'), { recursive: true });
   const logPath = getLogFilePath(storageRoot);

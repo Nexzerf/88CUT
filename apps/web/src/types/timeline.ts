@@ -63,7 +63,8 @@ export const StyleBlueprintSchema = z.object({
   }),
   captionStyle: z.object({
     preset: CaptionPresetSchema.default('pop-highlight'),
-    fontFamily: z.string().default('IBM Plex Sans Thai'),
+    fontFamily: z.string().default('LINE Seed Sans TH'),
+    headlineFontFamily: z.string().default('CMU'),
     fontSize: z.number().min(20).max(120).default(56),
     primaryColor: z.string().default('#FFFFFF'),
     highlightColor: z.string().default('#FFD60A'),
@@ -215,6 +216,7 @@ export const TimelineJSONSchema = z.object({
     lutPath: z.string().nullable().optional(),
     lutIntensity: z.number().min(0).max(1).optional(),
     vocalPolish: z.boolean().default(true),
+    fontBaseUrl: z.string().optional(),
     captionStyle: StyleBlueprintSchema.shape.captionStyle.optional(),
   }),
   hookIntro: HookIntroSchema.nullable().default(null),

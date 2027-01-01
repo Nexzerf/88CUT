@@ -6,7 +6,8 @@ type CaptionStyleConfig = StyleBlueprint['captionStyle'];
 
 const DEFAULT_CAPTION_STYLE: CaptionStyleConfig = {
   preset: 'pop-highlight',
-  fontFamily: 'IBM Plex Sans Thai',
+  fontFamily: 'LINE Seed Sans TH',
+  headlineFontFamily: 'CMU',
   fontSize: 56,
   primaryColor: '#FFFFFF',
   highlightColor: '#FFD60A',
@@ -248,7 +249,7 @@ export const ThaiCaptionLayer: React.FC<{
                 backgroundColor: 'rgba(13, 13, 15, 0.84)',
                 border: '1px solid rgba(255,255,255,0.16)',
                 color: '#F5F5F7',
-                fontFamily: `"${styleCfg.fontFamily}", "IBM Plex Sans Thai", sans-serif`,
+                fontFamily: `"${styleCfg.headlineFontFamily || styleCfg.fontFamily}", "CMU", "LINE Seed Sans TH", "IBM Plex Sans Thai", sans-serif`,
                 fontSize: Math.round(styleCfg.fontSize * 0.85),
                 fontWeight: 700,
                 textAlign: 'center',

@@ -21,7 +21,7 @@ import {
   type StyleBlueprint,
   type TimelineJSON,
 } from '@/types/timeline';
-import { DEFAULT_STYLE_BLUEPRINT } from './default-style';
+import { BUILTIN_STYLES, DEFAULT_STYLE_BLUEPRINT } from './default-style';
 import { ensureStyleInboxDir, getStorageRoot } from './paths';
 
 const globalForDb = globalThis as unknown as {
@@ -115,16 +115,19 @@ function initializeSchema(db: Database.Database): void {
 
 function seedDefaults(db: Database.Database): void {
   const existing = db.prepare('SELECT COUNT(*) as count FROM styles').get() as { count: number };
-  if (existing.count === 0) {
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO styles (id, slug, name, blueprintJson, isDefault, createdAt)
-       VALUES (?, ?, ?, ?, 1, ?)`,
-    ).run(
-      DEFAULT_STYLE_BLUEPRINT.id,
-      DEFAULT_STYLE_BLUEPRINT.slug,
-      DEFAULT_STYLE_BLUEPRINT.name,
-      JSON.stringify(DEFAULT_STYLE_BLUEPRINT),
+  const now = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT OR IGNORE INTO styles (id, slug, name, blueprintJson, isDefault, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+
+  for (const entry of BUILTIN_STYLES) {
+    stmt.run(
+      entry.blueprint.id,
+      entry.blueprint.slug,
+      entry.blueprint.name,
+      JSON.stringify(entry.blueprint),
+      existing.count === 0 && entry.isDefault ? 1 : 0,
       now,
     );
   }

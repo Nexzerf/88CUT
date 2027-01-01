@@ -4,6 +4,7 @@ import type { TimelineJSON } from '@/types/timeline';
 import { ARollTrack } from './ARollTrack';
 import { AudioEngine } from './AudioEngine';
 import { BRollTrack } from './BRollTrack';
+import { BundledFonts } from './BundledFonts';
 import { PopTextLayer } from './PopTextLayer';
 import { ThaiCaptionLayer } from './ThaiCaptionLayer';
 
@@ -95,6 +96,7 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
 
   return (
     <AbsoluteFill style={{ backgroundColor: '#0A0A0C' }}>
+      <BundledFonts baseUrl={timeline.meta.fontBaseUrl} />
       {isEmpty ? (
         <AbsoluteFill
           style={{
@@ -103,7 +105,7 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
             alignItems: 'center',
             justifyContent: 'center',
             color: '#636366',
-            fontFamily: '"IBM Plex Sans Thai", -apple-system, sans-serif',
+            fontFamily: '"LINE Seed Sans TH", "IBM Plex Sans Thai", -apple-system, sans-serif',
             gap: 12,
           }}
         >
@@ -135,7 +137,11 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
           <PopTextLayer
             popTexts={timeline.popTexts}
             hookOffsetFrames={hookOffsetFrames}
-            fontFamily={timeline.meta.captionStyle?.fontFamily}
+            fontFamily={
+              timeline.meta.captionStyle?.headlineFontFamily ||
+              timeline.meta.captionStyle?.fontFamily ||
+              'CMU'
+            }
           />
           <AudioEngine
             sfxEvents={timeline.sfxEvents}

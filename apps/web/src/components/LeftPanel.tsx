@@ -292,6 +292,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({ onRunAutoEdit }) => {
           captionStyle: {
             preset: tl.meta.captionStyle?.preset ?? 'pop-highlight',
             fontFamily: asset.name,
+            headlineFontFamily: tl.meta.captionStyle?.headlineFontFamily ?? 'CMU',
             fontSize: tl.meta.captionStyle?.fontSize ?? 56,
             primaryColor: tl.meta.captionStyle?.primaryColor ?? '#FFFFFF',
             highlightColor: tl.meta.captionStyle?.highlightColor ?? '#FFD60A',
