@@ -53,6 +53,7 @@ class ShotStream {
 }
 
 const EPS = 0.002;
+const ZOOM_ROOM = 1.4;
 /** The picture on screen, the one after it, and one being drawn. */
 const POOL = 4;
 
@@ -158,8 +159,8 @@ export async function openFrameSource(
       if (!track || !(await track.canDecode())) throw new Error('codec not supported by WebCodecs');
       const w = await track.getDisplayWidth();
       const h = await track.getDisplayHeight();
-      // 4K frames are shrunk while decoding; there is no detail to gain past the output size.
-      const scale = Math.min(1, Math.max((outW * 1.14) / w, (outH * 1.14) / h));
+      // 4K frames are shrunk while decoding, keeping enough detail for the camera to zoom in.
+      const scale = Math.min(1, Math.max((outW * ZOOM_ROOM) / w, (outH * ZOOM_ROOM) / h));
       const options = {
         width: Math.round(w * scale),
         height: Math.round(h * scale),

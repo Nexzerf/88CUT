@@ -64,7 +64,7 @@ export async function renderSoundtrack(
     add(hook.sourceClipSrc ?? timeline.aRollClips[0]?.src, { from: hook.sourceStartSec, dur: hookFrames / fps, at: 0 });
   }
   for (const c of timeline.aRollClips) {
-    add(c.src, {
+    add((timeline.meta.cleanVoice !== false && c.audioSrc) || c.src, {
       from: c.sourceStartSec,
       dur: c.durationInFrames / fps,
       at: (c.timelineStartFrame + hookFrames) / fps,

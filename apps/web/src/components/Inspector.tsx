@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Pencil, Play, Plus, Trash2 } from 'lucide-react';
-import { pickBuiltinSfxByTag } from '@/lib/builtin-assets';
+import { Check, Pencil, Play, Trash2 } from 'lucide-react';
+import { handVolume, soundForCue } from '@/lib/builtin-assets';
 import { BADGE_STICKER_PRESETS, EMOJI_STICKER_PRESETS, type StickerPreset } from '@/lib/stickers';
 import { joinThaiWords, segmentThaiWords, visibleLength } from '@/lib/thai-text';
 import { getTimelineSpan } from '@/lib/timeline-math';
+import { TONES } from '@/lib/overlay-renderer';
 import { clientGenerateId, saveMediaBlob } from '@/lib/web-storage';
 import { formatTimecode, getActiveProject, useStudioStore, type RightTab } from '@/store/studio-store';
 import type {
@@ -13,6 +14,7 @@ import type {
   BackgroundRemovalMode,
   CaptionPreset,
   CaptionSegment,
+  ColorLook,
   StickerAnimation,
   StickerEvent,
   TimelineJSON,
@@ -24,6 +26,7 @@ import { Segmented } from './ui/Segmented';
 import { Select, type SelectOption } from './ui/Select';
 import { Slider } from './ui/Slider';
 import { SwitchRow } from './ui/Switch';
+import { SoundLibrary } from './SoundLibrary';
 
 const TRANSITIONS: Array<SelectOption<TransitionType>> = [
   { value: 'cut', label: 'ตัดตรง' },
@@ -43,6 +46,14 @@ const BG_MODES: Array<SelectOption<BackgroundRemovalMode>> = [
   { value: 'solid', label: 'สีพื้น' },
   { value: 'green-screen', label: 'กรีนสกรีน' },
   { value: 'custom-image', label: 'รูปของฉัน' },
+];
+
+const TONE_ORDER = ['orange', 'purple', 'red'] as const;
+
+const COLOR_LOOKS: Array<{ value: ColorLook; label: string }> = [
+  { value: 'clean', label: 'ใสสะอาด' },
+  { value: 'warm', label: 'อบอุ่น' },
+  { value: 'cinema', label: 'ซีเนม่า' },
 ];
 
 const CAPTION_PRESETS: Array<SelectOption<CaptionPreset>> = [
@@ -110,6 +121,7 @@ function retext(seg: CaptionSegment, text: string): CaptionSegment {
   let used = 0;
   return {
     ...seg,
+    unsure: undefined,
     text: joinThaiWords(words),
     words: words.map((word) => {
       const startFrame = seg.startFrame + Math.round((used / total) * span);
@@ -173,6 +185,11 @@ const CaptionRow = React.memo<{ seg: CaptionSegment; active: boolean; offset: nu
             className="press -ml-1 flex h-7 items-center gap-1 rounded-full px-1.5 font-mono text-[11px] tabular-nums text-ink-secondary hover:bg-fill/20"
           >
             <Play className="h-2.5 w-2.5 fill-current" aria-hidden /> {formatTimecode(seg.startFrame + offset, fps)}
+            {seg.unsure ? (
+              <span className="ml-1 rounded-full bg-accent-amber/18 px-1.5 font-sans text-[11px] font-medium text-accent-amber">
+                เช็คคำ
+              </span>
+            ) : null}
           </button>
           <div className="flex">
             <button
@@ -281,6 +298,19 @@ export const CaptionsPane: React.FC = () => {
                 onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                 className="field !bg-transparent"
               />
+              {p.animation === 'camt-note' || p.animation === 'camt-pill' ? (
+                <button
+                  type="button"
+                  aria-label={`เปลี่ยนสี ${p.text}`}
+                  onClick={() => {
+                    const tone = TONE_ORDER[(TONE_ORDER.indexOf(p.tone ?? 'orange') + 1) % TONE_ORDER.length];
+                    mutate((tl) => ({ ...tl, popTexts: tl.popTexts.map((x) => (x.id === p.id ? { ...x, tone } : x)) }));
+                  }}
+                  className="btn-icon h-9 w-9"
+                >
+                  <span className="h-4 w-4 rounded-full" style={{ backgroundColor: TONES[p.tone ?? 'orange'] }} />
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label={`ลบ ${p.text}`}
@@ -356,8 +386,38 @@ const DirectorPane: React.FC = () => {
     }));
   };
 
+  const grading = { enabled: false, look: 'clean' as ColorLook, intensity: 1, ...timeline.meta.grading };
+  const graded = timeline.aRollClips.some((c) => c.grade);
+  const setGrading = (patch: Partial<typeof grading>, key?: string) =>
+    mutate((tl) => ({ ...tl, meta: { ...tl.meta, grading: { ...grading, ...tl.meta.grading, ...patch } } }), key);
+
   return (
     <Pane>
+      <Group title="สี">
+        <SwitchRow
+          label="เกรดสีอัตโนมัติ"
+          hint={graded ? undefined : 'ปรับได้ละเอียดขึ้นเมื่อกดตัดใหม่'}
+          checked={grading.enabled}
+          onChange={(enabled) => setGrading({ enabled })}
+          ariaLabel="เกรดสีอัตโนมัติ"
+        />
+        {grading.enabled ? (
+          <>
+            <div className="p-2.5">
+              <Segmented value={grading.look} options={COLOR_LOOKS} onChange={(look) => setGrading({ look })} ariaLabel="โทนสี" />
+            </div>
+            <Slider
+              label="ความเข้ม"
+              value={Math.round(grading.intensity * 100)}
+              min={10}
+              max={100}
+              format={(v) => `${v}%`}
+              onChange={(v) => setGrading({ intensity: v / 100 }, 'grade-amount')}
+            />
+          </>
+        ) : null}
+      </Group>
+
       <Group title="ฉากหลัง">
         <SwitchRow
           label="ตัดพื้นหลังด้วย AI"
@@ -445,7 +505,7 @@ const StickersPane: React.FC = () => {
   if (!timeline) return null;
 
   const insert = (preset: StickerPreset) => {
-    const pop = pickBuiltinSfxByTag('sticker');
+    const { asset: pop, volume } = soundForCue('text');
     const id = clientGenerateId('stk');
     const { hookFrames, bodyFrames } = getTimelineSpan(timeline);
     const start = Math.max(0, Math.min(bodyFrames - 20, useStudioStore.getState().currentFrame - hookFrames));
@@ -470,7 +530,7 @@ const StickersPane: React.FC = () => {
       ],
       sfxEvents: [
         ...tl.sfxEvents,
-        { id: clientGenerateId('sfx'), assetId: pop.id, src: pop.url, startFrame: start, volume: 0.35 },
+        { id: clientGenerateId('sfx'), assetId: pop.id, src: pop.url, startFrame: start, volume },
       ],
     }));
     setSelectedItem({ kind: 'sticker', id });
@@ -554,11 +614,10 @@ const AudioPane: React.FC = () => {
   const timeline = useTimeline();
   const assets = useStudioStore((s) => s.assets);
   const mutate = useStudioStore((s) => s.mutateTimeline);
-  const play = useSoundPreview();
   if (!timeline) return null;
+  const cleaned = timeline.aRollClips.some((c) => c.audioSrc);
   const bgm = timeline.bgmTrack;
   const tracks = assets.filter((a) => a.type === 'bgm');
-  const sounds = assets.filter((a) => a.type === 'sfx');
 
   const setTrack = (id: string) =>
     mutate((tl) => {
@@ -618,6 +677,14 @@ const AudioPane: React.FC = () => {
         ) : null}
       </Group>
       <Group title="เสียงพูด">
+        {cleaned ? (
+          <SwitchRow
+            label="ตัดเสียงรบกวน"
+            checked={timeline.meta.cleanVoice !== false}
+            onChange={(cleanVoice) => mutate((tl) => ({ ...tl, meta: { ...tl.meta, cleanVoice } }))}
+            ariaLabel="ตัดเสียงรบกวน"
+          />
+        ) : null}
         <SwitchRow
           label="ปรับเสียงพูดให้ใส"
           checked={timeline.meta.vocalPolish}
@@ -625,41 +692,10 @@ const AudioPane: React.FC = () => {
           ariaLabel="ปรับเสียงพูดให้ใส"
         />
       </Group>
-      <Group title="เสียงเอฟเฟกต์">
-        {sounds.map((a) => (
-          <div key={a.id} className="flex h-12 items-center gap-2.5 pl-2 pr-2">
-            <button type="button" onClick={() => play(a.url)} aria-label={`ฟัง ${a.name}`} className="press flex h-8 w-8 items-center justify-center rounded-full bg-fill/20">
-              <Play className="ml-0.5 h-3 w-3 fill-current" />
-            </button>
-            <span className="min-w-0 flex-1 truncate text-[13px] max-lg:text-[15px]">{a.name}</span>
-            <button
-              type="button"
-              aria-label={`ใส่ ${a.name} ตรงเส้นเวลา`}
-              onClick={() => {
-                const id = clientGenerateId('sfx');
-                mutate((tl) => ({
-                  ...tl,
-                  sfxEvents: [
-                    ...tl.sfxEvents,
-                    {
-                      id,
-                      assetId: a.id,
-                      src: a.url,
-                      startFrame: Math.max(0, useStudioStore.getState().currentFrame - getTimelineSpan(tl).hookFrames),
-                      volume: 0.5,
-                    },
-                  ],
-                }));
-                useStudioStore.getState().setSelectedItem({ kind: 'sfx', id });
-                play(a.url);
-              }}
-              className="btn-icon h-9 w-9 !text-accent-blue"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.4} />
-            </button>
-          </div>
-        ))}
-      </Group>
+      <section>
+        <h3 className="mb-1.5 px-3.5 text-[12px] font-medium text-ink-secondary max-lg:text-[13px]">เสียงเอฟเฟกต์</h3>
+        <SoundLibrary />
+      </section>
     </Pane>
   );
 };
@@ -754,7 +790,10 @@ export const SelectionCard: React.FC = () => {
   if (sel.kind === 'sfx') {
     const ev = timeline.sfxEvents.find((x) => x.id === sel.id);
     if (!ev) return null;
-    const sounds = assets.filter((a) => a.type === 'sfx');
+    const now = assets.find((a) => a.id === ev.assetId);
+    const sounds = assets.filter(
+      (a) => a.type === 'sfx' && (a.id === ev.assetId || !a.builtin || a.tags.some((t) => now?.tags.includes(t))),
+    );
     return shell(
       'เสียงเอฟเฟกต์',
       () => mutate((tl) => ({ ...tl, sfxEvents: tl.sfxEvents.filter((x) => x.id !== ev.id) })),
@@ -766,7 +805,7 @@ export const SelectionCard: React.FC = () => {
             const a = sounds.find((x) => x.id === id)!;
             mutate((tl) => ({
               ...tl,
-              sfxEvents: tl.sfxEvents.map((x) => (x.id === ev.id ? { ...x, assetId: a.id, src: a.url } : x)),
+              sfxEvents: tl.sfxEvents.map((x) => (x.id === ev.id ? { ...x, assetId: a.id, src: a.url, volume: handVolume(a.id) } : x)),
             }));
           }}
           ariaLabel="เลือกเสียง"

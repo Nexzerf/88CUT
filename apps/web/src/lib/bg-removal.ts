@@ -89,27 +89,42 @@ export async function ensureImageSegmenter(): Promise<ImageSegmenterInstance> {
   return segmenterPromise;
 }
 
-/** Same geometry as CSS `object-fit: cover` + `object-position` + `scale()`. */
-export function drawCover(
-  ctx: CanvasRenderingContext2D,
-  src: FrameImage,
-  dst: { x: number; y: number; w: number; h: number },
-  centerXPercent = 50,
-  centerYPercent = 50,
-  scale = 1,
-) {
+/** Where the camera looks: the face's place in the source picture, 0..1, and the zoom on it. */
+export interface View {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export const PLAIN_VIEW: View = { x: 0.5, y: 0.4, zoom: 1 };
+/** Height in the finished frame that the face drifts towards as the camera moves in. */
+const FACE_LINE = 0.42;
+
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Fills `dst` with the picture, keeping the face centred as far as the picture's edges allow. */
+export function coverBox(srcW: number, srcH: number, dst: Box, view: View = PLAIN_VIEW): Box {
+  const fit = Math.max(dst.w / srcW, dst.h / srcH) * Math.max(1, view.zoom);
+  const w = srcW * fit;
+  const h = srcH * fit;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  return {
+    x: clamp(dst.x + dst.w / 2 - view.x * w, dst.x + dst.w - w, dst.x),
+    y: clamp(dst.y + dst.h * FACE_LINE - view.y * h, dst.y + dst.h - h, dst.y),
+    w,
+    h,
+  };
+}
+
+export function drawCover(ctx: CanvasRenderingContext2D, src: FrameImage, dst: Box, view: View = PLAIN_VIEW) {
   if (src.width <= 0 || src.height <= 0) return;
-  const fit = Math.max(dst.w / src.width, dst.h / src.height);
-  const w = src.width * fit;
-  const h = src.height * fit;
-  const px = centerXPercent / 100;
-  const py = centerYPercent / 100;
-  const x = dst.x + (dst.w - w) * px;
-  const y = dst.y + (dst.h - h) * py;
-  // Zoom around the speaker rather than the middle of the frame.
-  const ox = dst.x + dst.w * px;
-  const oy = dst.y + dst.h * 0.45;
-  ctx.drawImage(src.image, ox + (x - ox) * scale, oy + (y - oy) * scale, w * scale, h * scale);
+  const box = coverBox(src.width, src.height, dst, view);
+  ctx.drawImage(src.image, box.x, box.y, box.w, box.h);
 }
 
 function drawStudioBackground(
@@ -119,8 +134,7 @@ function drawStudioBackground(
   height: number,
   config: BackgroundRemovalConfig,
   customBgImg: HTMLImageElement | null,
-  centerXPercent: number,
-  zoomScale: number,
+  view: View,
 ) {
   const full = { x: 0, y: 0, w: width, h: height };
   switch (config.mode) {
@@ -135,7 +149,7 @@ function drawStudioBackground(
       }
       const bctx = bgCanvas.getContext('2d');
       if (!bctx) return;
-      drawCover(bctx, frame, { x: 0, y: 0, w, h }, centerXPercent, 50, zoomScale);
+      drawCover(bctx, frame, { x: 0, y: 0, w, h }, view);
       const pad = Math.min(width, height) * 0.05;
       const radius = Math.max(2, config.blurAmount) * (Math.min(width, height) / 360);
       drawBlurred(ctx, bgCanvas, radius, -pad, -pad, width + pad * 2, height + pad * 2);
@@ -227,14 +241,13 @@ export function drawSegmentedFrame(params: {
   height: number;
   config: BackgroundRemovalConfig;
   customBgImg?: HTMLImageElement | null;
-  centerXPercent?: number;
-  zoomScale?: number;
+  view?: View;
 }): boolean {
-  const { ctx, frame, width, height, config, customBgImg = null, centerXPercent = 50, zoomScale = 1 } = params;
+  const { ctx, frame, width, height, config, customBgImg = null, view = PLAIN_VIEW } = params;
   if (frame.width <= 0 || frame.height <= 0) return false;
   const full = { x: 0, y: 0, w: width, h: height };
   const drawPlain = () => {
-    drawCover(ctx, frame, full, centerXPercent, 50, zoomScale);
+    drawCover(ctx, frame, full, view);
     return false;
   };
   if (!config.enabled || !segmenterInstance) return drawPlain();
@@ -277,7 +290,7 @@ export function drawSegmentedFrame(params: {
   }
   mCtx.putImageData(img, 0, 0);
 
-  drawStudioBackground(ctx, frame, width, height, config, customBgImg, centerXPercent, zoomScale);
+  drawStudioBackground(ctx, frame, width, height, config, customBgImg, view);
 
   fgCtx.globalCompositeOperation = 'source-over';
   fgCtx.clearRect(0, 0, width, height);
@@ -285,10 +298,10 @@ export function drawSegmentedFrame(params: {
   const maskFrame = { image: maskCanvas, width: frame.width, height: frame.height };
   const soft = config.edgeSoftness * (Math.min(width, height) / 360);
   if (soft > 0 && supportsCanvasFilter()) fgCtx.filter = `blur(${soft.toFixed(1)}px)`;
-  drawCover(fgCtx, maskFrame, full, centerXPercent, 50, zoomScale);
+  drawCover(fgCtx, maskFrame, full, view);
   if (supportsCanvasFilter()) fgCtx.filter = 'none';
   fgCtx.globalCompositeOperation = 'source-in';
-  drawCover(fgCtx, frame, full, centerXPercent, 50, zoomScale);
+  drawCover(fgCtx, frame, full, view);
   fgCtx.globalCompositeOperation = 'source-over';
 
   ctx.drawImage(fgCanvas, 0, 0, width, height);

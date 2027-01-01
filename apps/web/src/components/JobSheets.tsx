@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Captions, Check, Download, LoaderCircle, Pencil, Share } from 'lucide-react';
 import { STEP_LABELS, cancelJob, retryJob } from '@/lib/studio-actions';
 import { useStudioStore, type JobState, type RenderResult } from '@/store/studio-store';
+import { DriveCard } from './DriveCard';
 import { Sheet } from './ui/Sheet';
 
 /** Every row has a fixed height, so the sheet keeps its size while models download. */
@@ -182,6 +183,7 @@ export const ResultSheet: React.FC = () => {
         </p>
 
         <div className="mt-4 space-y-2.5">
+          <DriveCard />
           {shareable ? (
             <button
               type="button"

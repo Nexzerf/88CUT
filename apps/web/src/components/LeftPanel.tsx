@@ -3,12 +3,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Music, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Trash2, Type } from 'lucide-react';
 import { ensureVaultFontsLoaded } from '@/lib/fonts';
-import { getTimelineSpan } from '@/lib/timeline-math';
 import { applyStyle } from '@/lib/studio-actions';
 import { clientGenerateId, saveMediaBlob } from '@/lib/web-storage';
 import { getActiveProject, useStudioStore, type LeftTab, type VaultAssetWithUrl } from '@/store/studio-store';
 import type { AssetType } from '@/types/timeline';
 import { ClipsPanel } from './ClipsPanel';
+import { SoundLibrary } from './SoundLibrary';
 import { FilePick } from './ui/FilePick';
 import { Segmented } from './ui/Segmented';
 
@@ -133,17 +133,9 @@ export const VaultPane: React.FC = () => {
           },
         };
       }
-      // Events are stored relative to the body, which starts after the hook.
-      const at = useStudioStore.getState().currentFrame - getTimelineSpan(tl).hookFrames;
-      return {
-        ...tl,
-        sfxEvents: [
-          ...tl.sfxEvents,
-          { id: clientGenerateId('sfx'), assetId: a.id, src: a.url, startFrame: Math.max(0, at), volume: 0.5 },
-        ],
-      };
+      return tl;
     });
-    notify('success', a.type === 'sfx' ? `ใส่ ${a.name} ตรงเส้นเวลาแล้ว` : `ใช้ ${a.name} แล้ว`);
+    notify('success', `ใช้ ${a.name} แล้ว`);
   };
 
   const shown = assets.filter((a) => a.type === kind);
@@ -170,6 +162,11 @@ export const VaultPane: React.FC = () => {
           <Plus className="h-4 w-4" strokeWidth={2.4} /> {busy ? 'กำลังเพิ่ม' : `เพิ่ม${UPLOADS[kind].label}ของฉัน`}
         </FilePick>
       </div>
+      {kind === 'sfx' ? (
+        <div className="pane-scroll min-h-0 flex-1 p-3.5">
+          <SoundLibrary />
+        </div>
+      ) : (
       <ul className="pane-scroll min-h-0 flex-1 space-y-1.5 p-3.5">
         {shown.map((a) => (
           <li key={a.id} className="card flex h-14 items-center gap-2.5 pl-2.5 pr-2">
@@ -208,7 +205,7 @@ export const VaultPane: React.FC = () => {
               </button>
             ) : null}
             <button type="button" disabled={!hasTimeline} onClick={() => use(a)} className="btn-secondary h-8 shrink-0 px-3.5 text-[12px]">
-              {a.type === 'sfx' ? 'ใส่' : 'ใช้'}
+              ใช้
             </button>
           </li>
         ))}
@@ -218,6 +215,7 @@ export const VaultPane: React.FC = () => {
           </li>
         ) : null}
       </ul>
+      )}
     </div>
   );
 };

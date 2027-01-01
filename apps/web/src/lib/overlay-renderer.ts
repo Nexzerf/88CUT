@@ -23,16 +23,18 @@ type CaptionStyle = StyleBlueprint['captionStyle'];
 
 export const CAMT_ORANGE = '#FF6600';
 export const CAMT_PURPLE = '#8566FF';
+export const CAMT_RED = '#F0232B';
+export const TONES = { orange: CAMT_ORANGE, purple: CAMT_PURPLE, red: CAMT_RED };
 
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
   preset: 'camt-brand',
   fontFamily: 'CMU',
   headlineFontFamily: 'CMU',
-  fontSize: 58,
+  fontSize: 50,
   primaryColor: '#FFFFFF',
   highlightColor: CAMT_PURPLE,
   strokeColor: CAMT_ORANGE,
-  positionYPercent: 77,
+  positionYPercent: 79,
   maxWordsPerLine: 7,
 };
 
@@ -424,6 +426,61 @@ function drawHeadline(
   ctx.restore();
 }
 
+/** While a caption is shown large, the small copy of the same words steps aside. */
+function shownAsNote(items: PopText[], cap: CaptionSegment, frame: number): boolean {
+  const bare = (t: string) => t.replace(/\s+/g, '');
+  const text = bare(cap.text);
+  return items.some((p) => {
+    if (p.animation !== 'camt-note' || frame < p.startFrame || frame >= p.endFrame) return false;
+    const note = bare(p.text);
+    return text.includes(note) && note.length >= text.length * 0.6;
+  });
+}
+
+/** Key words at chest height, in colour, while the small captions run on below. */
+function drawNote(
+  ctx: Ctx,
+  item: PopText,
+  local: number,
+  duration: number,
+  cx: number,
+  cy: number,
+  style: CaptionStyle,
+  u: number,
+  W: number,
+) {
+  const family = style.headlineFontFamily || 'CMU';
+  const maxWidth = W * 0.86;
+  let size = 66 * u;
+  setFont(ctx, size, family);
+  const whole = item.text.replace(/\n/g, ' ');
+  const rows =
+    ctx.measureText(whole).width > maxWidth * 1.15
+      ? (item.text.includes('\n') ? item.text.split('\n', 2) : splitHeadline(whole)).filter(Boolean)
+      : [whole];
+  const widest = Math.max(...rows.map((r) => ctx.measureText(r).width));
+  if (widest > maxWidth) size *= maxWidth / widest;
+  setFont(ctx, size, family);
+
+  const enter = Math.min(1, (local + 1) / 5);
+  const ease = 1 - (1 - enter) ** 3;
+  const out = Math.max(0, Math.min(1, (duration - local) / 4));
+  ctx.save();
+  ctx.globalAlpha = Math.min(enter, out);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.translate(cx, cy + (1 - ease) * 34 * u);
+  rows.forEach((row, i) => {
+    paintText(ctx, row, 0, (i - (rows.length - 1) / 2) * size * 1.28 + size * 0.34, {
+      fill: TONES[item.tone ?? 'orange'],
+      outline: '#FFFFFF',
+      outlineWidth: size * 0.085,
+      shadow: { dx: size * 0.06, dy: size * 0.075, color: '#0B0B0D' },
+    });
+  });
+  ctx.restore();
+}
+
 function drawPopText(
   ctx: Ctx,
   item: PopText,
@@ -445,6 +502,11 @@ function drawPopText(
     }
     const early = item.startFrame === 0 ? 6 : 0;
     drawHeadline(ctx, item.text, local + early, duration + early, fps, cx, cy, style, u, W);
+    return;
+  }
+
+  if (item.animation === 'camt-note') {
+    drawNote(ctx, item, local, duration, cx, cy, style, u, W);
     return;
   }
 
@@ -475,7 +537,7 @@ function drawPopText(
     ctx.beginPath();
     ctx.rect(-bw / 2, -bh, bw * reveal, bh * 2);
     ctx.clip();
-    ctx.fillStyle = CAMT_ORANGE;
+    ctx.fillStyle = TONES[item.tone ?? 'orange'];
     ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
     paintText(ctx, text, 0, size * 0.34, {
       fill: '#FFFFFF',
@@ -617,7 +679,12 @@ export function drawOverlays(
   }
 
   const frame = globalFrame - hookFrames;
-  const cap = activeCaption(timeline.captions, frame);
+  for (const fx of timeline.fxEvents ?? []) {
+    if (fx.kind !== 'speed-lines' || frame < fx.startFrame || frame >= fx.endFrame) continue;
+    drawSpeedLines(ctx, frame, 0.8 * Math.min(1, (fx.endFrame - frame) / 5), W, H);
+  }
+  const active = activeCaption(timeline.captions, frame);
+  const cap = active && shownAsNote(timeline.popTexts, active[0], frame) ? null : active;
   if (cap) drawCaption(ctx, cap[0], cap[1], frame, fps, style, u, W, H);
 
   for (const pt of timeline.popTexts) {

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Captions, Film, Rows3, Wand2 } from 'lucide-react';
 import { ensureVaultFontsLoaded } from '@/lib/fonts';
 import { addClips } from '@/lib/studio-actions';
+import { driveSession } from '@/lib/drive-upload';
 import { probeGpu } from '@/lib/thai-asr-browser';
 import {
   createClientProject,
@@ -35,6 +36,7 @@ function useBootstrap() {
   useEffect(() => {
     let live = true;
     void probeGpu();
+    void driveSession().then((d) => live && useStudioStore.getState().setDrive(d));
     void (async () => {
       const [stored, assets] = await Promise.all([loadStoredProjects(), loadStoredCustomAssets()]);
       if (!live) return;

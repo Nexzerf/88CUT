@@ -1,37 +1,41 @@
 'use client';
 
 import type { AppSettings } from '@/types/timeline';
-import type { AsrRequest, AsrResponse } from './asr.worker';
+import { isPhoneLike } from './device';
+import { ModelWorker } from './model-worker';
+import type { SpokenToken } from './speech.worker';
 
-export type ThaiAsrModelId = 'openthaigpt-2.1' | 'whisper-th-fast';
+/**
+ * Two recognisers, both on the user's device:
+ * - Typhoon Edge (small) always runs, because it knows when each syllable was said.
+ * - OpenThai 2.1 (large) writes more accurate text on computers with a GPU. It has no
+ *   usable timing, so its words borrow theirs from Typhoon.
+ */
+export type ThaiAsrModelId = 'typhoon-edge' | 'openthaigpt-2.1';
 
 export interface ThaiAsrModelInfo {
   id: ThaiAsrModelId;
-  hfRepo: string;
   label: string;
-  /** Download size with a usable GPU, and without one (a different file format). */
   sizeMb: number;
-  cpuSizeMb: number;
   description: string;
 }
 
-/** Both models run entirely on the user's device; nothing is uploaded. */
+const EDGE_MB = 44;
+const LARGE_MB = 805;
+const LARGE_REPO = 'reclusive908/OpenThai2.1-ASR-Offline-ONNX';
+
 export const THAI_ASR_MODELS: ThaiAsrModelInfo[] = [
   {
     id: 'openthaigpt-2.1',
-    hfRepo: 'reclusive908/OpenThai2.1-ASR-Offline-ONNX',
     label: 'แม่นที่สุด',
-    sizeMb: 805,
-    cpuSizeMb: 805,
-    description: 'OpenThai 2.1 · เหมาะกับคอมที่มีการ์ดจอ',
+    sizeMb: EDGE_MB + LARGE_MB,
+    description: 'OpenThai 2.1 + Typhoon · เหมาะกับคอมที่มีการ์ดจอ',
   },
   {
-    id: 'whisper-th-fast',
-    hfRepo: 'phagehunter/whisper-th-small-onnx',
+    id: 'typhoon-edge',
     label: 'เร็วและเบา',
-    sizeMb: 202,
-    cpuSizeMb: 292,
-    description: 'Thonburian Whisper Small · เหมาะกับมือถือ',
+    sizeMb: EDGE_MB,
+    description: 'Typhoon Edge · เหมาะกับมือถือ',
   },
 ];
 
@@ -39,11 +43,6 @@ export interface AsrLoadProgress {
   ratio: number;
   loadedMb: number;
   totalMb: number;
-}
-
-export function isPhoneLike(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
 }
 
 let gpuUsable: boolean | null = null;
@@ -63,86 +62,72 @@ export function probeGpu(): Promise<boolean> {
   return gpuProbe;
 }
 
-export function asrSizeMb(model: ThaiAsrModelInfo): number {
-  return gpuUsable === false ? model.cpuSizeMb : model.sizeMb;
-}
-
 /** "Auto" uses the big model only where it runs at a sensible speed. */
 export function resolveAsrModel(engine: AppSettings['asrEngine'] | undefined): ThaiAsrModelInfo {
   const byId = (id: ThaiAsrModelId) => THAI_ASR_MODELS.find((m) => m.id === id)!;
-  if (engine === 'openthaigpt-2.1' || engine === 'whisper-th-fast') return byId(engine);
-  return byId(!isPhoneLike() && gpuUsable ? 'openthaigpt-2.1' : 'whisper-th-fast');
+  if (engine === 'openthaigpt-2.1') return byId(engine);
+  // The small Whisper of earlier versions was replaced by Typhoon.
+  if (engine === 'typhoon-edge' || engine === 'whisper-th-fast') return byId('typhoon-edge');
+  return byId(!isPhoneLike() && gpuUsable ? 'openthaigpt-2.1' : 'typhoon-edge');
 }
 
 interface Session {
   modelId: ThaiAsrModelId;
-  worker: Worker;
-  ready: Promise<void>;
+  timer: ModelWorker<{ tokens?: SpokenToken[] }>;
+  writer: ModelWorker<{ text?: string }> | null;
+  ready: Promise<unknown>;
   loaded: boolean;
   listeners: Set<(p: AsrLoadProgress) => void>;
   last: AsrLoadProgress;
-  fail(message: string): void;
-  call(req: { type: 'load'; repo: string } | { type: 'run'; pcm: Float32Array }): Promise<string>;
 }
 
 let session: Session | null = null;
 
 function startSession(model: ThaiAsrModelInfo): Session {
-  const worker = new Worker(new URL('./asr.worker.ts', import.meta.url), { type: 'module' });
-  const pending = new Map<number, { resolve: (t: string) => void; reject: (e: Error) => void }>();
-  const listeners = new Set<(p: AsrLoadProgress) => void>();
-  let nextId = 1;
-
+  const mb = { timer: 0, writer: 0 };
+  const report = (part: keyof typeof mb, loaded: number) => {
+    // Totals grow while small files are discovered; the bar must still only move forward.
+    mb[part] = Math.max(mb[part], loaded / 1e6);
+    const loadedMb = Math.min(model.sizeMb, mb.timer + mb.writer);
+    s.last = { ratio: Math.max(s.last.ratio, loadedMb / model.sizeMb), loadedMb, totalMb: model.sizeMb };
+    s.listeners.forEach((fn) => fn(s.last));
+  };
+  const timer = new ModelWorker<{ tokens?: SpokenToken[] }>(
+    new Worker(new URL('./speech.worker.ts', import.meta.url), { type: 'module' }),
+    (n) => report('timer', n),
+  );
+  const writer =
+    model.id === 'openthaigpt-2.1'
+      ? new ModelWorker<{ text?: string }>(
+          new Worker(new URL('./asr.worker.ts', import.meta.url), { type: 'module' }),
+          (n) => report('writer', n),
+        )
+      : null;
   const s: Session = {
     modelId: model.id,
-    worker,
+    timer,
+    writer,
     ready: Promise.resolve(),
     loaded: false,
-    listeners,
-    last: { ratio: 0, loadedMb: 0, totalMb: asrSizeMb(model) },
-    fail: (message) => {
-      for (const p of pending.values()) p.reject(new Error(message));
-      pending.clear();
-      if (session === s) session = null;
-      worker.terminate();
-    },
-    call: (req) =>
-      new Promise<string>((resolve, reject) => {
-        const id = nextId++;
-        pending.set(id, { resolve, reject });
-        const msg = { ...req, id } as AsrRequest;
-        worker.postMessage(msg, msg.type === 'run' ? [msg.pcm.buffer as ArrayBuffer] : []);
-      }),
+    listeners: new Set(),
+    last: { ratio: 0, loadedMb: 0, totalMb: model.sizeMb },
   };
-
-  worker.onmessage = (ev: MessageEvent<AsrResponse>) => {
-    const msg = ev.data;
-    if (msg.type === 'progress') {
-      // Totals grow while small files are discovered; the bar must still only move forward.
-      const totalMb = Math.max(asrSizeMb(model), msg.total / 1e6);
-      const loadedMb = Math.max(s.last.loadedMb, msg.loaded / 1e6);
-      s.last = { ratio: Math.max(s.last.ratio, Math.min(1, loadedMb / totalMb)), loadedMb, totalMb };
-      listeners.forEach((fn) => fn(s.last));
-      return;
-    }
-    const p = pending.get(msg.id);
-    pending.delete(msg.id);
-    if (!p) return;
-    if (msg.type === 'error') p.reject(new Error(msg.message));
-    else p.resolve(msg.text ?? '');
-  };
-  worker.onerror = (ev) => s.fail(ev.message || 'Speech model stopped unexpectedly');
-
-  s.ready = s.call({ type: 'load', repo: model.hfRepo }).then(
+  s.ready = Promise.all([timer.load(), writer?.load({ repo: LARGE_REPO })]).then(
     () => {
       s.loaded = true;
     },
     (err: Error) => {
-      s.fail(err.message);
+      stop(s, err.message);
       throw err;
     },
   );
   return s;
+}
+
+function stop(s: Session, message: string) {
+  s.timer.stop(message);
+  s.writer?.stop(message);
+  if (session === s) session = null;
 }
 
 /** Loads a model once; callers that arrive during a load share it and its progress. */
@@ -164,15 +149,30 @@ export async function loadThaiAsr(
   }
 }
 
-/** Recognises one short piece (under 30 s) of 16 kHz mono speech. */
-export async function transcribePiece(pcm: Float32Array): Promise<string> {
-  if (!session) throw new Error('Speech model is not loaded');
-  return session.call({ type: 'run', pcm });
+export interface Recognised {
+  /** What Typhoon heard, with times in seconds from the start of the piece. */
+  tokens: SpokenToken[];
+  /** Better text without times, when the large model is in use. */
+  text: string | null;
+}
+
+/**
+ * Recognises one piece (under 25 s) of 16 kHz mono speech. Measured on the reference
+ * clips, Typhoon does best on cleaned sound and OpenThai on the untouched recording.
+ */
+export async function recognisePiece(clean: Float32Array, original: Float32Array): Promise<Recognised> {
+  const s = session;
+  if (!s) throw new Error('Speech model is not loaded');
+  const [timed, written] = await Promise.all([
+    s.timer.run(clean),
+    s.writer ? s.writer.run(original).catch(() => ({ text: '' })) : null,
+  ]);
+  return { tokens: timed.tokens ?? [], text: written?.text?.trim() || null };
 }
 
 /** Frees the model's memory. Phones need it back before the video is rendered. */
 export function disposeThaiAsr(): void {
-  session?.fail('Speech recognition was stopped');
+  if (session) stop(session, 'Speech recognition was stopped');
 }
 
 export function loadedAsrModelId(): ThaiAsrModelId | null {

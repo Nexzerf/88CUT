@@ -3,8 +3,6 @@ import { springValue } from './timeline-math';
 
 /** Height of a split-screen B-roll, measured from the reference clips. */
 export const SPLIT_TOP_RATIO = 0.465;
-/** Where to crop the speaker in the lower part so the face stays in view. */
-export const SPLIT_SPEAKER_Y = 18;
 
 /** How far a split-screen panel has opened: 0 = hidden, 1 = fully open. */
 export function splitOpen(overlay: BRollOverlay, localFrame: number, fps: number): number {

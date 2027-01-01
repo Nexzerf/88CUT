@@ -2,9 +2,8 @@
 
 import type { AudioCodec, VideoCodec } from 'mediabunny';
 import type { BRollOverlay, TimelineJSON } from '@/types/timeline';
-import { drawCover, drawSegmentedFrame, ensureImageSegmenter, type FrameImage } from './bg-removal';
+import { drawCover, drawSegmentedFrame, ensureImageSegmenter, type FrameImage, type View } from './bg-removal';
 import {
-  SPLIT_SPEAKER_Y,
   SPLIT_TOP_RATIO,
   brollExitOpacity,
   brollPush,
@@ -12,7 +11,8 @@ import {
   splitOpenAt,
 } from './broll-layout';
 import { drawBlurred } from './canvas-blur';
-import { interpolateFaceCenterX } from './face-track';
+import { speakerView } from './camera';
+import { gradeFrame, gradeSettingsFor } from './color-grade';
 import { openFrameSource, type FrameSource } from './frame-source';
 import { drawOverlays, ensureOverlayFonts, type OverlayAssets } from './overlay-renderer';
 import { renderSoundtrack } from './audio-mix';
@@ -165,7 +165,9 @@ class Compositor {
     const hook = this.timeline.hookIntro!;
     const src = hook.sourceClipSrc || this.timeline.aRollClips[0]?.src;
     const img = await this.sources.get(src ?? '')?.frameAt(hook.sourceStartSec + frame / fps, 'hook');
-    if (img) this.paintSpeaker(this.ctx, img, 50, computeZoom({ fromScale: 1.04, toScale: 1.12 }, frame, hookFrames), 0);
+    if (!img) return;
+    const zoom = computeZoom({ fromScale: 1.04, toScale: 1.12 }, frame, hookFrames);
+    this.paintSpeaker(this.ctx, img, { x: 0.5, y: 0.4, zoom }, 0);
   }
 
   private async drawSpeaker(frame: number, fps: number) {
@@ -175,8 +177,8 @@ class Compositor {
     );
     if (!clip) return;
     const local = frame - clip.timelineStartFrame;
-    const img = await this.sources.get(clip.src)?.frameAt(clip.sourceStartSec + local / fps, clip.id);
-    if (!img) return;
+    const raw = await this.sources.get(clip.src)?.frameAt(clip.sourceStartSec + local / fps, clip.id);
+    if (!raw) return;
 
     const tr = computeTransition(clip.transitionIn, local, fps, 'base');
     const needsPrevious = tr.opacity < 1 || tr.reveal < 1;
@@ -188,14 +190,14 @@ class Compositor {
     if (needsPrevious) this.ctx.drawImage(this.held, 0, 0);
 
     const open = splitOpenAt(this.timeline.bRollOverlays, frame, fps);
-    const zoom = computeZoom(clip.zoomKeyframe, local, clip.durationInFrames);
+    const img = gradeFrame(raw, gradeSettingsFor(this.timeline, clip.grade, frame));
     this.lctx.fillStyle = '#000000';
     this.lctx.fillRect(0, 0, this.W, this.H);
-    this.paintSpeaker(this.lctx, img, interpolateFaceCenterX(clip.faceTrackKeyframes, local), zoom, open);
+    this.paintSpeaker(this.lctx, img, speakerView(clip, local), open);
     this.paintLayer(tr, 0, 0, this.W, this.H);
   }
 
-  private paintSpeaker(ctx: CanvasRenderingContext2D, img: FrameImage, centerX: number, zoom: number, open: number) {
+  private paintSpeaker(ctx: CanvasRenderingContext2D, img: FrameImage, view: View, open: number) {
     const { W, H, timeline } = this;
     const top = Math.round(open * SPLIT_TOP_RATIO * H);
     const bg = timeline.meta.bgRemoval;
@@ -212,21 +214,20 @@ class Compositor {
         height: H - top,
         config: bg,
         customBgImg: this.customBg,
-        centerXPercent: centerX,
-        zoomScale: zoom,
+        view,
       });
     } else {
-      const cy = 50 + (SPLIT_SPEAKER_Y - 50) * open;
-      drawCover(ctx, img, { x: 0, y: top, w: W, h: H - top }, centerX, cy, zoom);
+      drawCover(ctx, img, { x: 0, y: top, w: W, h: H - top }, view);
     }
     ctx.restore();
   }
 
   private async drawBroll(b: BRollOverlay, local: number, fps: number) {
-    const img = await this.sources.get(BROLL_KEY + b.src)?.frameAt(b.sourceStartSec + local / fps, b.id);
-    if (!img) return;
+    const raw = await this.sources.get(BROLL_KEY + b.src)?.frameAt(b.sourceStartSec + local / fps, b.id);
+    if (!raw) return;
+    const img = gradeFrame(raw, gradeSettingsFor(this.timeline, b.grade, b.timelineStartFrame + local));
     const { ctx, W, H } = this;
-    const push = brollPush(b, local);
+    const view: View = { x: 0.5, y: 0.45, zoom: brollPush(b, local) };
     if (b.layout === 'split-top') {
       const open = splitOpen(b, local, fps);
       const h = Math.round(SPLIT_TOP_RATIO * H);
@@ -235,7 +236,7 @@ class Compositor {
       ctx.beginPath();
       ctx.rect(0, 0, W, y + h);
       ctx.clip();
-      drawCover(ctx, img, { x: 0, y, w: W, h }, 50, 50, push);
+      drawCover(ctx, img, { x: 0, y, w: W, h }, view);
       ctx.restore();
       return;
     }
@@ -245,14 +246,14 @@ class Compositor {
     if (tr.blur < 0.4 && tr.tx === 0 && tr.ty === 0 && tr.scale === 1 && tr.reveal === 1) {
       ctx.save();
       ctx.globalAlpha = tr.opacity * fade;
-      drawCover(ctx, img, { x: 0, y: 0, w: W, h: H }, 50, 50, push);
+      drawCover(ctx, img, { x: 0, y: 0, w: W, h: H }, view);
       ctx.restore();
       if (tr.flash > 0.01) this.paintFlash(tr.flash);
       return;
     }
     this.lctx.fillStyle = '#000000';
     this.lctx.fillRect(0, 0, W, H);
-    drawCover(this.lctx, img, { x: 0, y: 0, w: W, h: H }, 50, 50, push);
+    drawCover(this.lctx, img, { x: 0, y: 0, w: W, h: H }, view);
     this.paintLayer({ ...tr, opacity: tr.opacity * fade }, 0, 0, W, H);
   }
 

@@ -1,4 +1,5 @@
 import type {
+  ARollClip,
   BgmTrack,
   HookIntro,
   OutroCard,
@@ -189,4 +190,19 @@ export function computeZoom(
   const t = Math.max(0, Math.min(1, localFrame / Math.max(1, durationInFrames)));
   const eased = 1 - (1 - t) * (1 - t);
   return fromScale + (toScale - fromScale) * eased;
+}
+
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/** Zoom of the virtual camera on a shot: it moves, settles and holds until the next move. */
+export function cameraScale(clip: Pick<ARollClip, 'camera' | 'zoomKeyframe' | 'durationInFrames'>, localFrame: number): number {
+  const { camera } = clip;
+  if (!camera) return computeZoom(clip.zoomKeyframe, localFrame, clip.durationInFrames);
+  let scale = camera.from;
+  for (const m of camera.moves) {
+    if (localFrame <= m.atFrame) break;
+    const t = Math.min(1, (localFrame - m.atFrame) / m.durationFrames);
+    scale += (m.toScale - scale) * easeInOut(t);
+  }
+  return scale;
 }

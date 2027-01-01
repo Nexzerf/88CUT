@@ -161,9 +161,46 @@ export const TransitionInSchema = z.object({
 });
 export type TransitionIn = z.infer<typeof TransitionInSchema>;
 
+/** A camera operator's moves on one shot: where it starts, then pushes in and pulls out. */
+export const CameraSchema = z.object({
+  from: z.number().min(1).max(2),
+  moves: z
+    .array(
+      z.object({
+        atFrame: z.number().int().nonnegative(),
+        durationFrames: z.number().int().min(1).max(240),
+        toScale: z.number().min(1).max(2),
+      }),
+    )
+    .default([]),
+});
+export type Camera = z.infer<typeof CameraSchema>;
+
+/** Colour correction worked out for one clip. Values are on the 0..1 display scale. */
+export const ClipGradeSchema = z.object({
+  red: z.number().min(0.6).max(1.6).default(1),
+  green: z.number().min(0.6).max(1.6).default(1),
+  blue: z.number().min(0.6).max(1.6).default(1),
+  black: z.number().min(-0.1).max(0.2).default(0),
+  white: z.number().min(0.6).max(1.2).default(1),
+  gamma: z.number().min(0.5).max(1.6).default(1),
+  contrast: z.number().min(-0.5).max(1).default(0),
+  saturation: z.number().min(0.5).max(1.6).default(1),
+});
+export type ClipGrade = z.infer<typeof ClipGradeSchema>;
+
+export const ColorLookSchema = z.enum(['clean', 'warm', 'cinema']);
+export type ColorLook = z.infer<typeof ColorLookSchema>;
+
 export const ARollClipSchema = z.object({
   id: z.string().min(1),
   src: z.string().min(1),
+  /** Cleaned voice that replaces the clip's own sound. Same length as the clip. */
+  audioSrc: z.string().optional(),
+  camera: CameraSchema.optional(),
+  /** Where the speaker's face is in the source picture. */
+  focus: z.object({ xPercent: z.number().min(0).max(100), yPercent: z.number().min(0).max(100) }).optional(),
+  grade: ClipGradeSchema.optional(),
   sourceStartSec: z.number().nonnegative(),
   sourceEndSec: z.number().positive(),
   timelineStartFrame: z.number().int().nonnegative(),
@@ -190,6 +227,7 @@ export const BRollOverlaySchema = z.object({
   matchScore: z.number().min(0).max(1).default(0.5),
   layout: BRollLayoutSchema.default('fullscreen'),
   transitionIn: TransitionInSchema.optional(),
+  grade: ClipGradeSchema.optional(),
 });
 export type BRollOverlay = z.infer<typeof BRollOverlaySchema>;
 
@@ -208,6 +246,8 @@ export const CaptionSegmentSchema = z.object({
   endFrame: z.number().int().nonnegative(),
   text: z.string(),
   isRetake: z.boolean().optional(),
+  /** The recogniser was not sure of these words, so a person should read them. */
+  unsure: z.boolean().optional(),
   words: z.array(CaptionWordSchema),
 });
 export type CaptionSegment = z.infer<typeof CaptionSegmentSchema>;
@@ -217,7 +257,8 @@ export const PopTextSchema = z.object({
   startFrame: z.number().int().nonnegative(),
   endFrame: z.number().int().nonnegative(),
   text: z.string().min(1),
-  animation: z.enum(['spring-pop', 'slide-up', 'stamp', 'camt-pill', 'camt-title']).default('spring-pop'),
+  animation: z.enum(['spring-pop', 'slide-up', 'stamp', 'camt-pill', 'camt-title', 'camt-note']).default('spring-pop'),
+  tone: z.enum(['orange', 'purple', 'red']).optional(),
   xPercent: z.number().min(5).max(95).default(50),
   yPercent: z.number().min(10).max(90).default(28),
 });
@@ -231,6 +272,15 @@ export const SfxEventSchema = z.object({
   volume: z.number().min(0).max(2).default(0.6),
 });
 export type SfxEvent = z.infer<typeof SfxEventSchema>;
+
+/** Full-picture accents: radial speed lines, or a short black-and-white spell. */
+export const FxEventSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['speed-lines', 'mono']),
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().nonnegative(),
+});
+export type FxEvent = z.infer<typeof FxEventSchema>;
 
 export const BgmTrackSchema = z.object({
   assetId: z.string().min(1),
@@ -281,6 +331,15 @@ export const TimelineJSONSchema = z.object({
     fontBaseUrl: z.string().optional(),
     captionStyle: StyleBlueprintSchema.shape.captionStyle.optional(),
     bgRemoval: BackgroundRemovalConfigSchema.optional(),
+    /** Plays the cleaned voice. Turn off to hear the original recording. */
+    cleanVoice: z.boolean().optional(),
+    grading: z
+      .object({
+        enabled: z.boolean().default(true),
+        look: ColorLookSchema.default('clean'),
+        intensity: z.number().min(0).max(1).default(1),
+      })
+      .optional(),
   }),
   hookIntro: HookIntroSchema.nullable().default(null),
   outroCard: OutroCardSchema.nullable().optional().default(null),
@@ -290,6 +349,7 @@ export const TimelineJSONSchema = z.object({
   popTexts: z.array(PopTextSchema).default([]),
   stickers: z.array(StickerEventSchema).optional().default([]),
   sfxEvents: z.array(SfxEventSchema).default([]),
+  fxEvents: z.array(FxEventSchema).default([]),
   bgmTrack: BgmTrackSchema.nullable().default(null),
 });
 export type TimelineJSON = z.infer<typeof TimelineJSONSchema>;
@@ -376,6 +436,7 @@ export type BatchJobRecord = z.infer<typeof BatchJobRecordSchema>;
 
 export const AsrEngineSchema = z.enum([
   'auto',
+  'typhoon-edge',
   'openthaigpt-2.1',
   'whisper-th-fast',
   'thonburian-whisper',
@@ -406,6 +467,14 @@ export const AppSettingsSchema = z.object({
   thaiFillers: z
     .array(z.string())
     .default(['เอ่อ', 'อ่า', 'อืม', 'แบบว่า', 'คือแบบ', 'เอ้อ', 'อื้อ']),
+  /** Lines of "what it sounds like = how to write it". Empty = the built-in CAMT list. */
+  glossary: z.array(z.string()).optional(),
+  /** Automatic finishing steps of the web editor. */
+  cleanVoice: z.boolean().default(true),
+  colorGrade: z.boolean().default(true),
+  groupInterviews: z.boolean().default(true),
+  /** Pressing "ส่งงาน" also puts the finished clip on the user's Google Drive. */
+  sendToDrive: z.boolean().default(true),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
@@ -441,6 +510,7 @@ export function createEmptyTimeline(
     popTexts: [],
     stickers: [],
     sfxEvents: [],
+    fxEvents: [],
     bgmTrack: null,
   };
 }

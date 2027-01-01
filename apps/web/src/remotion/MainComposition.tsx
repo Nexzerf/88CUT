@@ -93,18 +93,8 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
       <BundledFonts baseUrl={timeline.meta.fontBaseUrl} />
       {isEmpty ? null : (
         <>
-          <ARollTrack
-            clips={timeline.aRollClips}
-            overlays={timeline.bRollOverlays}
-            hookIntro={timeline.hookIntro}
-            previewLutFilter={previewLutFilter}
-            bgRemoval={timeline.meta.bgRemoval}
-          />
-          <BRollTrack
-            overlays={timeline.bRollOverlays}
-            hookOffsetFrames={hookOffsetFrames}
-            previewLutFilter={previewLutFilter}
-          />
+          <ARollTrack timeline={timeline} previewLutFilter={previewLutFilter} />
+          <BRollTrack timeline={timeline} hookOffsetFrames={hookOffsetFrames} previewLutFilter={previewLutFilter} />
           <OverlayCanvas timeline={timeline} />
           <AudioEngine
             sfxEvents={timeline.sfxEvents}

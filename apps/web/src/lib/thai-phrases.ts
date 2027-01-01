@@ -11,8 +11,11 @@ const STARTERS = new Set(
 /** Words that must not be left hanging at the end of a caption. */
 const DANGLERS = new Set(
   ('ที่ ของ ใน ให้ จะ ต้อง ไม่ การ ความ เป็น กับ และ หรือ แต่ ถ้า เพราะ จาก โดย มี คือ ว่า ด้าน สาย สาขา ข้อ เพื่อ ทั้ง ตาม ส่วน ได้รับ น่า ยัง กำลัง อยาก ' +
-    'the a an of to in for and or').split(' '),
+    'แต่ละ หลาย ทุก บาง อีก ช่วย เรื่อง ตรง เฉพาะ ถึง ต่อ เหมาะ the a an of to in for and or').split(' '),
 );
+
+/** Words that open a new clause. Breaking anywhere else near them reads badly. */
+const JOINTS = new Set('แต่ เพราะ ถ้า ส่วน และ แล้วก็ แต่ว่า ซึ่ง เพราะว่า'.split(' '));
 
 /** Words that usually finish a sentence. */
 const ENDERS = new Set('ยังไง ไหนดี ไหม มั้ย ครับ ค่ะ คะ นะครับ นะคะ เลย ด้วย กัน'.split(' '));
@@ -21,8 +24,16 @@ const IDEAL = 20;
 const MAX = 29;
 
 /** Splits text into phrases, choosing the breaks that read best overall. */
-export function splitIntoPhrases(text: string, ideal = IDEAL, max = MAX): string[][] {
+export function splitIntoPhrases(text: string): string[][] {
   const words = segmentThaiWords(text);
+  return groupWords(words).map(([a, b]) => words.slice(a, b));
+}
+
+/**
+ * Same, for words with known timing: `pauses[i]` is the silence after word i in seconds.
+ * A caption may run over a short breath but never over a real stop.
+ */
+export function groupWords(words: string[], pauses?: number[], ideal = IDEAL, max = MAX): Array<[number, number]> {
   if (words.length === 0) return [];
   const len = words.map((w) => visibleLength(w) + (w.endsWith(' ') ? 1 : 0));
   const n = words.length;
@@ -34,12 +45,16 @@ export function splitIntoPhrases(text: string, ideal = IDEAL, max = MAX): string
     for (let start = end - 1; start >= 0; start--) {
       chars += len[start];
       if (chars > max && start < end - 1) break;
+      if (start < end - 1 && (pauses?.[start] ?? 0) > 0.55) break;
       const off = (chars - ideal) / ideal;
       let c = off * off * (chars < ideal ? 1.6 : 1.2) + 0.15;
       if (end < n) {
         const last = words[end - 1];
-        if (!last.endsWith(' ')) c += 0.7;
+        const pause = pauses?.[end - 1] ?? 0;
+        if (pause > 0.12) c -= Math.min(1.1, pause * 3);
+        else if (!last.endsWith(' ')) c += 0.7;
         if (STARTERS.has(words[end].trim())) c -= 0.45;
+        if (JOINTS.has(words[end].trim())) c -= 0.5;
         if (DANGLERS.has(last.trim())) c += 1.1;
         if (ENDERS.has(last.trim())) c -= 0.6;
         // A numbered point always opens its own caption.
@@ -52,8 +67,8 @@ export function splitIntoPhrases(text: string, ideal = IDEAL, max = MAX): string
       }
     }
   }
-  const phrases: string[][] = [];
-  for (let end = n; end > 0; end = from[end]) phrases.unshift(words.slice(from[end], end));
+  const phrases: Array<[number, number]> = [];
+  for (let end = n; end > 0; end = from[end]) phrases.unshift([from[end], end]);
   return phrases;
 }
 
@@ -64,7 +79,7 @@ const STOPWORDS = new Set(
 );
 
 /** Things worth colouring whenever they are said in a CAMT clip. */
-const STRONG =
+export const STRONG_WORDS =
   /(camt|แคมป์|มช|cmu|เชียงใหม่|พอร์ต|portfolio|tcas|dek|สาขา|คณะ|หลักสูตร|โครงการ|ทุน|เกรด|ผลงาน|รางวัล|แข่ง|สมัคร|รับสมัคร|ฟรี|ai|เอไอ|animation|แอนิเมชัน|เกม|ซอฟต์แวร์|software|digital|ดิจิทัล|influencer|esport|อีสปอร์ต|mmit|dii|dg|se|ห้าม|อย่า|สำคัญ|แนะนำ|เทคนิค|ทริก|ทริค|อันดับ|อาชีพ|เงินเดือน|อนาคต|สุดท้าย|ที่สุด|\d)/i;
 
 /**
@@ -78,7 +93,7 @@ export function pickHighlights(words: string[], index: number): boolean[] {
     const t = w.trim();
     if (STOPWORDS.has(t)) return 0;
     const l = visibleLength(t);
-    return (STRONG.test(t) ? 3 : 0) + (l >= 3 ? Math.min(2, l / 4) : 0);
+    return (STRONG_WORDS.test(t) ? 3 : 0) + (l >= 3 ? Math.min(2, l / 4) : 0);
   });
   const best = Math.max(...score);
   if (best < 1.4) return plain;
@@ -109,6 +124,29 @@ export function pickHighlights(words: string[], index: number): boolean[] {
   return words.map((_, i) => i === at || (i === at + 1 && score[i] >= 1 && !words[at].endsWith(' ')));
 }
 
+/** The few words of a caption worth showing large, or null if it has no clear core. */
+export function keyPhrase(words: string[]): { from: number; text: string } | null {
+  let from = 0;
+  let to = words.length;
+  const filler = (w: string) => /^(แต่|และ|ก็|คือ|ว่า|แล้ว|ให้|ที่|เป็น|ก็คือ|ครับ|ค่ะ|คะ|นะ|นะครับ|นะคะ|เลย|ด้วย|จะ|มี)$/.test(w.trim());
+  while (from < to && filler(words[from])) from++;
+  while (to > from && filler(words[to - 1])) to--;
+  const size = (a: number, b: number) => visibleLength(joinThaiWords(words.slice(a, b)));
+  const phraseMax = 26;
+  const strong = words.findIndex((w, i) => i >= from && i < to && STRONG_WORDS.test(w));
+  // Trim from the side that is further from the keyword until it can be read at a glance.
+  const limit = size(from, to) <= phraseMax ? phraseMax : 20;
+  while (size(from, to) > limit && to - from > 1) {
+    if (strong >= 0 && strong - from > to - 1 - strong) from++;
+    else if (strong >= 0 && to - 1 > strong) to--;
+    else from++;
+  }
+  while (from < to && filler(words[from])) from++;
+  while (to > from && (filler(words[to - 1]) || DANGLERS.has(words[to - 1].trim()))) to--;
+  const chars = size(from, to);
+  return chars >= 3 && chars <= phraseMax ? { from, text: joinThaiWords(words.slice(from, to)) } : null;
+}
+
 const NUMBER_WORDS: Record<string, number> = {
   แรก: 1, หนึ่ง: 1, สอง: 2, สาม: 3, สี่: 4, ห้า: 5, หก: 6, เจ็ด: 7, แปด: 8, เก้า: 9, สิบ: 10,
 };
@@ -117,7 +155,7 @@ const NUMBER_WORDS: Record<string, number> = {
 export function parseEnumeration(text: string): { n: number; rest: string } | null {
   const m = text
     .trim()
-    .match(/^(?:และ|แล้วก็|ส่วน)?\s*(?:ข้อ|อันดับ|อย่าง|ขั้นตอน|เรื่อง|สเต็ป|วิธี)\s*(?:ที่)?\s*(\d{1,2}|แรก|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:คือ|ก็คือ|เลย)?\s*(.*)$/);
+    .match(/^(?:และ|แล้วก็|ส่วน)?\s*(?:ข้อ|อันดับ|อย่าง|ขั้นตอน|เรื่อง|สเต็ป|วิธี|แบบ)\s*(?:ที่)?\s*(\d{1,2}|แรก|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:คือ|ก็คือ|เลย)?\s*(.*)$/);
   if (!m) return null;
   const n = /^\d/.test(m[1]) ? Number(m[1]) : NUMBER_WORDS[m[1]];
   return n >= 1 && n <= 20 ? { n, rest: m[2].trim() } : null;
